@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Highway</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="description" content="An endless desert highway with a real driving simulation underneath.">
+<meta name="theme-color" content="#1c1510"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Highway">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="icon" href="/icon-192.png">
+</head>
+<body data-mode="title">
+<canvas id="view"></canvas>
+<div id="hud">
+  <div class="cluster"><canvas id="tach"></canvas><div class="read"><b id="gear">1</b><span class="speed"><span id="spd">0</span><small id="unit">mph</small></span><span class="lamps"><i id="l-abs">ABS</i><i id="l-tc">TC</i><i id="l-esc">ESC</i></span></div></div>
+  <canvas id="telem"></canvas>
+  <div class="tools"><button id="b-garage">Garage</button><button id="b-cam">View</button><button id="b-reset">Reset</button><button id="mute" aria-pressed="false">Mute</button></div>
+</div>
+<div id="touch">
+  <div class="steer-zone"><div class="steer"><div class="knob"></div></div></div>
+  <button class="hb">Hand<br>brake</button>
+  <div class="paddles"><button class="down" aria-label="Shift down">−</button><button class="up" aria-label="Shift up">+</button></div>
+  <div class="pedals"><div class="brk"><span>Brake</span></div><div class="gas"><span>Gas</span></div></div>
+</div>
+<aside id="garage"></aside>
+<div id="title"><div class="inner"><h1>Highway</h1><p id="go"><span class="load">Loading<i><b id="bar"></b></i></span><span class="rdy">Tap to drive</span></p>
+  <p class="keys">Arrows or WASD to drive. Space handbrake. C view. G garage. R reset. Controllers work too.</p></div><span id="build"></span></div>
+<div id="toast" role="status"></div><button id="update">New version ready. Tap to reload.</button>
+<script type="module" src="/src/main.ts"></script>
+</body></html>
