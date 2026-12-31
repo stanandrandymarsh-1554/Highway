@@ -16,7 +16,7 @@ const idx = (i: number, j: number, k: number) => (k * NY + j) * NX + i;
 /** Everything about a cage that is the same for every car of a model. */
 export interface Cage {
   shape: Shape; map: Int32Array; n: number; rest: Float64Array; mass: Float64Array; surf: Uint8Array;
-  ba: Int32Array; bb: Int32Array; L0: Float64Array; ks: Float64Array; cs: Float64Array; fy: Float64Array; faces: Tri[][]; block: number[]; zf: number[]; inertia: [number, number, number];
+  ba: Int32Array; bb: Int32Array; L0: Float64Array; ks: Float64Array; cs: Float64Array; fy: Float64Array; faces: Tri[][]; block: number[]; /** Each cell of the cage as its eight masses, x then y then z fastest. */ cells: Int32Array; zf: number[]; inertia: [number, number, number];
 }
 const cages = new Map<string, Cage>();
 export function cageFor(key: string, shape: Shape, mass: number, cgHeight: number, cgToFront: number): Cage {
@@ -41,7 +41,7 @@ export function cageFor(key: string, shape: Shape, mass: number, cgHeight: numbe
   const beam = (a: number, b: number, kind: number) => {
     if (a === b) return; const key2 = a < b ? a * 4096 + b : b * 4096 + a; if (seen.has(key2)) return; seen.add(key2); const dx = P[a * 3] - P[b * 3], dy = P[a * 3 + 1] - P[b * 3 + 1], dz = P[a * 3 + 2] - P[b * 3 + 2], l = Math.hypot(dx, dy, dz); if (l < 0.03) return;
     const f = shape.fo + cgToFront - (P[a * 3 + 2] + P[b * 3 + 2]) / 2, y = (P[a * 3 + 1] + P[b * 3 + 1]) / 2 + cgHeight, m = mass / 1500, above = y > shape.belt(f) + 0.06, inCab = f > c0 && f < c1, bl = block.includes(a) && block.includes(b), side = surf[a] && surf[b];
-    const along = Math.abs(dz) / l, up = Math.abs(dy) / l; let F = 6400 * m; if (bl) F *= 14; else if (inCab) F *= above ? (side ? 1.5 + up : 1.1) : 0.72 + (side ? 5.4 : 3.8) * along * along; // sills and floor are strong lengthways, doors much less so sideways else { const end = f < c0 ? f / c0 : (shape.L - f) / Math.max(0.4, shape.L - c1); F *= 0.62 + 1.0 * Math.min(1, Math.max(0, end)); } // soft at the bumper, stiffer towards the cabin
+    const along = Math.abs(dz) / l, up = Math.abs(dy) / l; let F = 6400 * m; if (bl) F *= 14; else if (inCab) F *= above ? (side ? 1.5 + up : 1.1) : (Math.abs(P[a * 3] + P[b * 3]) > shape.W * 0.45 && y > 0.34 ? 0.2 : 0.72) + (side ? 6.2 : 4.6) * along * along; /* sills and floor are strong lengthways, doors much less so sideways */ else { const end = f < c0 ? f / c0 : (shape.L - f) / Math.max(0.4, shape.L - c1); F *= 0.62 + 1.0 * Math.min(1, Math.max(0, end)); } // soft at the bumper, stiffer towards the cabin
     if (kind === 1) F *= 0.7; else if (kind === 2) F *= 0.55; ba.push(a); bb.push(b); L0.push(l); fy.push(F); ks.push(Math.min(4.5e6, F / (l * 0.012)));
   };
   const at = (i: number, j: number, k: number) => map[idx(i, j, k)];
@@ -57,7 +57,8 @@ export function cageFor(key: string, shape: Shape, mass: number, cgHeight: numbe
   // make every triangle point outwards
   const axis = [0, 0, 1, 1, 2, 2], sg = [1, -1, 1, -1, 1, -1]; faces.forEach((F, q) => { for (const t of F) { const u = [0, 1, 2].map((e) => P[t.b * 3 + e] - P[t.a * 3 + e]), v = [0, 1, 2].map((e) => P[t.c * 3 + e] - P[t.a * 3 + e]), N = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; if (N[axis[q]] * sg[q] < 0) { const s = t.b; t.b = t.c; t.c = s; } } });
   let ix = 0, iy = 0, iz = 0; for (let q = 0; q < n; q++) { const [x, y, z] = [P[q * 3], P[q * 3 + 1], P[q * 3 + 2]]; ix += ms[q] * (y * y + z * z); iy += ms[q] * (x * x + z * z); iz += ms[q] * (x * x + y * y); }
-  const cage: Cage = { shape, map, n, rest: Float64Array.from(P), mass: ms, surf: Uint8Array.from(surf), ba: Int32Array.from(ba), bb: Int32Array.from(bb), L0: Float64Array.from(L0), ks: Float64Array.from(ks), cs: Float64Array.from(cs), fy: Float64Array.from(fy), faces, block, zf, inertia: [ix, iy, iz] };
+  const cells: number[] = []; for (let k = 0; k < NZ - 1; k++) for (let j = 0; j < NY - 1; j++) { if (at(2, j, k) === at(2, j + 1, k) || at(2, j, k + 1) === at(2, j + 1, k + 1)) continue; for (let i = 0; i < NX - 1; i++) { for (let e = 0; e < 8; e++) cells.push(at(i + (e & 1), j + (e >> 1 & 1), k + (e >> 2))); } }
+  const cage: Cage = { shape, map, n, rest: Float64Array.from(P), mass: ms, surf: Uint8Array.from(surf), ba: Int32Array.from(ba), bb: Int32Array.from(bb), L0: Float64Array.from(L0), ks: Float64Array.from(ks), cs: Float64Array.from(cs), fy: Float64Array.from(fy), faces, block, cells: Int32Array.from(cells), zf, inertia: [ix, iy, iz] };
   cages.set(id, cage); return cage;
 }
 
@@ -65,9 +66,9 @@ export interface Hit { d: number; nx: number; ny: number; nz: number; a: number;
 
 export class Shell {
   cage: Cage; x: Float64Array; u: Float64Array; private F: Float64Array; Lr: Float64Array; /** Permanent strain at each node, for drawing crumples. */ strain: Float32Array;
-  awake = false; quiet = 0; dirty = false; /** Joules spent bending metal. */ absorbed = 0; version = 0; touched = false; lo = [0, 0, 0]; hi = [0, 0, 0]; private zlo = new Float64Array(NZ); private zhi = new Float64Array(NZ);
+  awake = false; quiet = 0; calm = 0; dirty = false; /** Joules spent bending metal. */ absorbed = 0; /** Panels that have come off. */ off = new Set<string>(); seed = 0; version = 0; touched = false; lo = [0, 0, 0]; hi = [0, 0, 0]; private zlo = new Float64Array(NZ); private zhi = new Float64Array(NZ);
   constructor(cage: Cage) { this.cage = cage; this.x = cage.rest.slice(); this.u = new Float64Array(cage.n * 3); this.F = new Float64Array(cage.n * 3); this.Lr = cage.L0.slice(); this.strain = new Float32Array(cage.n); this.bounds(); }
-  repair() { this.x.set(this.cage.rest); this.u.fill(0); this.F.fill(0); this.Lr.set(this.cage.L0); this.strain.fill(0); this.absorbed = 0; this.awake = false; this.dirty = false; this.version++; this.bounds(); }
+  repair() { this.x.set(this.cage.rest); this.u.fill(0); this.F.fill(0); this.Lr.set(this.cage.L0); this.strain.fill(0); this.off.clear(); this.absorbed = 0; this.awake = false; this.dirty = false; this.version++; this.bounds(); }
 
   bounds() {
     const { n, map } = this.cage, x = this.x; for (let e = 0; e < 3; e++) { this.lo[e] = 1e9; this.hi[e] = -1e9; } for (let q = 0; q < n; q++) for (let e = 0; e < 3; e++) { const v = x[q * 3 + e]; if (v < this.lo[e]) this.lo[e] = v; if (v > this.hi[e]) this.hi[e] = v; }
@@ -90,14 +91,15 @@ export class Shell {
     }
     return best < 1e8 && (found & 3) !== 0 && (found & 12) !== 0; }
 
-  push(q: number, fx: number, fy: number, fz: number) { const F = this.F, i = q * 3; F[i] += fx; F[i + 1] += fy; F[i + 2] += fz; }
+  /** A contact force on one mass. It moves the mass at once, so the next contact on it sees the result. */
+  push(q: number, fx: number, fy: number, fz: number, h: number) { const F = this.F, u = this.u, i = q * 3, m = h / this.cage.mass[q]; F[i] += fx; F[i + 1] += fy; F[i + 2] += fz; u[i] += fx * m; u[i + 1] += fy * m; u[i + 2] += fz * m; }
 
   /** Advance the beams by h seconds; the net push goes to the rigid body. */
   step(car: Vehicle, h: number) {
     const { n, ba, bb, ks, cs, fy, L0, mass, inertia } = this.cage, { x, u, F, Lr } = this;
     // outside forces act on the car as a whole
     let Px = 0, Py = 0, Pz = 0, Tx = 0, Ty = 0, Tz = 0; for (let q = 0; q < n; q++) { const i = q * 3, a = F[i], b = F[i + 1], c = F[i + 2]; if (a === 0 && b === 0 && c === 0) continue; Px += a; Py += b; Pz += c; Tx += x[i + 1] * c - x[i + 2] * b; Ty += x[i + 2] * a - x[i] * c; Tz += x[i] * b - x[i + 1] * a; }
-    if (Px || Py || Pz) car.kick(Px * h, Py * h, Pz * h, Tx * h, Ty * h, Tz * h);
+    if (Px || Py || Pz) car.kick(Px * h, Py * h, Pz * h, Tx * h, Ty * h, Tz * h); F.fill(0);
     let bent = 0;
     for (let e = 0; e < ba.length; e++) {
       const a = ba[e] * 3, b = bb[e] * 3, dx = x[b] - x[a], dy = x[b + 1] - x[a + 1], dz = x[b + 2] - x[a + 2], l = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-9, il = 1 / l, nx = dx * il, ny = dy * il, nz = dz * il, rel = (u[b] - u[a]) * nx + (u[b + 1] - u[a + 1]) * ny + (u[b + 2] - u[a + 2]) * nz, k = ks[e];
@@ -112,6 +114,10 @@ export class Shell {
     Px /= M; Py /= M; Pz /= M; const wx = Tx / inertia[0], wy = Ty / inertia[1], wz = Tz / inertia[2], dk = 1 - 6 * h;
     for (let q = 0; q < n; q++) { const i = q * 3, X = x[i], Y = x[i + 1], Z = x[i + 2]; u[i] = (u[i] - Px - (wy * Z - wz * Y)) * dk; u[i + 1] = (u[i + 1] - Py - (wz * X - wx * Z)) * dk; u[i + 2] = (u[i + 2] - Pz - (wx * Y - wy * X)) * dk; x[i] += u[i] * h; x[i + 1] += u[i + 1] * h; x[i + 2] += u[i + 2] * h; }
   }
+  /** Centre and radius of every cell, in the world. Crushed cells are thinner. */
+  lumps(car: Vehicle) { const C = this.cage.cells, n = C.length / 8, x = this.x, R = car.R, P = car.pos, o = this.lump ??= new Float64Array(n * 4); for (let c = 0; c < n; c++) { let X = 0, Y = 0, Z = 0, ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, cx = 0, cy = 0, cz = 0; for (let e = 0; e < 8; e++) { const i = C[c * 8 + e] * 3, a = x[i], b = x[i + 1], d = x[i + 2], s = e & 1 ? 1 : -1, t = e & 2 ? 1 : -1, u = e & 4 ? 1 : -1; X += a; Y += b; Z += d; ax += s * a; ay += s * b; az += s * d; bx += t * a; by += t * b; bz += t * d; cx += u * a; cy += u * b; cz += u * d; }
+      X /= 8; Y /= 8; Z /= 8; const l = Math.sqrt(Math.min(ax * ax + ay * ay + az * az, 2.5 * (bx * bx + by * by + bz * bz), cx * cx + cy * cy + cz * cz)) / 4; o[c * 4] = P[0] + R[0] * X + R[3] * Y + R[6] * Z; o[c * 4 + 1] = P[1] + R[1] * X + R[4] * Y + R[7] * Z; o[c * 4 + 2] = P[2] + R[2] * X + R[5] * Y + R[8] * Z; o[c * 4 + 3] = Math.min(0.24, Math.max(0.14, l * 0.5)); } return o; }
+  private lump?: Float64Array;
   /** Fastest relative motion left in the metal. */
   motion() { let m = 0; const u = this.u; for (let i = 0; i < u.length; i++) { const a = u[i] < 0 ? -u[i] : u[i]; if (a > m) m = a; } return m; }
 
@@ -119,10 +125,15 @@ export class Shell {
   settle() {
     const { n, ba, bb, L0 } = this.cage, S = this.strain, c = new Uint16Array(n); S.fill(0); for (let e = 0; e < ba.length; e++) { const s = Math.abs(this.Lr[e] / L0[e] - 1); S[ba[e]] += s; S[bb[e]] += s; c[ba[e]]++; c[bb[e]]++; } for (let q = 0; q < n; q++) S[q] /= c[q] || 1; this.version++; this.dirty = false; }
 
-  /** Displacement of the metal at a point given in the undamaged car (car frame). Returns the local strain. */
-  offset(px: number, py: number, pz: number, out: { x: number; y: number; z: number }) {
-    const { map, rest, shape, zf } = this.cage, x = this.x; const z0 = rest[map[0] * 3 + 2], f = Math.min(shape.L - 1e-6, Math.max(0, z0 - pz)), k = Math.min(NZ - 2, Math.floor(f / shape.L * (NZ - 1))), tk = (f - zf[k]) / (zf[k + 1] - zf[k]); out.x = out.y = out.z = 0; let st = 0;
-    for (let s = 0; s < 2; s++) { const K = (k + s) * NX * NY, wk = s ? tk : 1 - tk; if (wk < 1e-4) continue; const y = (j: number) => rest[map[K + j * NX + 2] * 3 + 1]; let j = py < y(1) ? 0 : py < y(2) || map[K + 3 * NX] === map[K + 2 * NX] ? 1 : 2; const a = y(j), b = y(j + 1), tj = b - a > 1e-3 ? Math.min(1, Math.max(0, (py - a) / (b - a))) : 0;
-      for (let r = 0; r < 2; r++) { const J = K + (j + r) * NX, wj = r ? tj : 1 - tj; if (wj < 1e-4) continue; const hw = rest[map[J + 4] * 3], v = Math.min(3.9999, Math.max(0, (px / hw + 1) * 2)), i = Math.floor(v), ti = v - i; for (let q = 0; q < 2; q++) { const N = map[J + i + q], w = wk * wj * (q ? ti : 1 - ti); out.x += w * (x[N * 3] - rest[N * 3]); out.y += w * (x[N * 3 + 1] - rest[N * 3 + 1]); out.z += w * (x[N * 3 + 2] - rest[N * 3 + 2]); st += w * this.strain[N]; } } }
-    return st; }
+  /** The eight masses around a point of the undamaged car (car frame), and how much each one moves it. */
+  bind(px: number, py: number, pz: number, N: Uint16Array, W: Float32Array, at: number) {
+    const { map, rest, shape, zf } = this.cage, z0 = rest[map[0] * 3 + 2], f = Math.min(shape.L - 1e-6, Math.max(0, z0 - pz)), k = Math.min(NZ - 2, Math.floor(f / shape.L * (NZ - 1))), tk = (f - zf[k]) / (zf[k + 1] - zf[k]);
+    for (let s = 0; s < 2; s++) { const K = (k + s) * NX * NY, wk = s ? tk : 1 - tk, y = (j: number) => rest[map[K + j * NX + 2] * 3 + 1]; const j = py < y(1) ? 0 : py < y(2) || map[K + 3 * NX] === map[K + 2 * NX] ? 1 : 2, a = y(j), b = y(j + 1), tj = b - a > 1e-3 ? Math.min(1, Math.max(0, (py - a) / (b - a))) : 0;
+      for (let r = 0; r < 2; r++) { const J = K + (j + r) * NX, wj = r ? tj : 1 - tj, hw = rest[map[J + 4] * 3], v = Math.min(3.9999, Math.max(0, (px / hw + 1) * 2)), i = Math.floor(v), ti = v - i; for (let q = 0; q < 2; q++) { N[at] = map[J + i + q]; W[at++] = wk * wj * (q ? ti : 1 - ti); } } } }
+  /** Displacement of the metal at a bound point. Returns the local strain. */
+  moved(N: Uint16Array, W: Float32Array, at: number, out: { x: number; y: number; z: number }) { const x = this.x, rest = this.cage.rest, S = this.strain; let X = 0, Y = 0, Z = 0, st = 0; for (let e = at; e < at + 8; e++) { const w = W[e], i = N[e] * 3; X += w * (x[i] - rest[i]); Y += w * (x[i + 1] - rest[i + 1]); Z += w * (x[i + 2] - rest[i + 2]); st += w * S[N[e]]; } out.x = X; out.y = Y; out.z = Z; return st; }
+  /** Displacement of the metal at any point given in the undamaged car. Returns the local strain. */
+  offset(px: number, py: number, pz: number, out: { x: number; y: number; z: number }) { this.bind(px, py, pz, BN, BW, 0); return this.moved(BN, BW, 0, out); }
 }
+
+const BN = new Uint16Array(8), BW = new Float32Array(8);

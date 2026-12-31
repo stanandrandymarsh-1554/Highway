@@ -46,7 +46,7 @@ export function swatch(g: THREE.BufferGeometry, i: number) { const n = g.attribu
 const box = (w: number, h: number, l: number, x: number, y: number, z: number, sw: number, rx = 0, ry = 0) => { const g = new THREE.BoxGeometry(w, h, l); if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); g.translate(x, y, z); return swatch(g, sw); };
 const pill = (w: number, h: number, l: number, x: number, y: number, z: number, sw: number, rx = 0) => { const g = new THREE.SphereGeometry(1, 14, 10); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const f = (v: number) => Math.sign(v) * Math.pow(Math.abs(v), 0.55); p.setXYZ(i, f(p.getX(i)) * w / 2, f(p.getY(i)) * h / 2, f(p.getZ(i)) * l / 2); } g.computeVertexNormals(); if (rx) g.rotateX(rx); g.translate(x, y, z); return swatch(g, sw); };
 
-export interface CarGeo { body: THREE.BufferGeometry; glass: THREE.BufferGeometry; cabin: THREE.BufferGeometry; eye: [number, number, number]; seat: [number, number, number]; wheelAt: [number, number, number]; z0: number }
+export interface CarGeo { body: THREE.BufferGeometry; glass: THREE.BufferGeometry; cabin: THREE.BufferGeometry; eye: [number, number, number]; seat: [number, number, number]; wheelAt: [number, number, number]; /** Vertices of sheet metal and of the cabin skin, which come first in `body`. */ nBody: number; nCab: number }
 
 /** Model origin: on the ground, midway between bumpers would shift per car, so z = 0 is the front axle's reference: z = fo - f. */
 export function buildGeometry(d: Design, q: number): CarGeo {
@@ -91,7 +91,7 @@ export function buildGeometry(d: Design, q: number): CarGeo {
   for (const s of [1, -1]) cabin.push(box(0.05, dashY - floor - 0.05, c.br - c.bf - 0.9, s * (c.hb - 0.005), (dashY + floor) / 2 - 0.02, zf((c.bf + c.br) / 2 + 0.05), SW.seat2));
   cabin.push(box(c.hb * 1.96, 0.02, c.br - c.bf - 0.5, 0, floor, zf((c.bf + c.br) / 2), SW.under)); cabin.push(box(c.hb * 1.7, 0.03, Math.max(0.1, c.br - seatF - (d.seats > 2 ? 1.05 : 0.35)), 0, curve(d.top, c.br - 0.3) - 0.09, zf((c.br + seatF + (d.seats > 2 ? 1.05 : 0.35)) / 2 - 0.05), SW.seat2)); // parcel shelf
   const topG = mergeGeometries([bodyG, cabG, ...extra])!; const cabinG = mergeGeometries(cabin)!;
-  return { body: topG, glass: cabG, cabin: cabinG, seat: [sx, hip, zf(seatF)], eye: [sx, Math.min(hip + 0.71, d.H - 0.15), zf(seatF - 0.02)], wheelAt: [sx, dashY - 0.075, zf(dashF + 0.36)], z0: 0 };
+  return { body: topG, glass: cabG, cabin: cabinG, seat: [sx, hip, zf(seatF)], eye: [sx, Math.min(hip + 0.71, d.H - 0.15), zf(seatF - 0.02)], wheelAt: [sx, dashY - 0.075, zf(dashF + 0.36)], nBody: bodyG.attributes.position.count, nCab: cabG.attributes.position.count };
 }
 
 // ------------------------------------------------------------------ textures
@@ -183,6 +183,7 @@ export function carMaterials(a: Atlas, env: THREE.Texture | null, fancy: boolean
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSx, vD; varying vec3 vPo; float hN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); float r = 0.; for (int k = 0; k < 8; k++) { vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1)), w = mix(1. - f, f, o); r += w.x * w.y * w.z * fract(sin(dot(i + o, vec3(12.99, 78.23, 37.72))) * 43758.5); } return r; } uniform sampler2D uMask, uLamp; uniform vec3 uPaint, uL; vec3 mk;')
       .replace('#include <map_fragment>', 'vec4 tx = texture2D(map, vMapUv); if (tx.a < 0.5) discard; mk = texture2D(uMask, vMapUv).rgb; diffuseColor.rgb = tx.rgb * mix(vec3(1.), uPaint, min(1., mk.r * 3.)); if (!gl_FrontFacing) { diffuseColor.rgb = vec3(.09,.085,.08); mk = vec3(0., .95, 0.); } else if (vD > .015) { float s = smoothstep(.02, .22, vD), n1 = hN(vPo * vec3(9., 34., 9.)), n2 = hN(vPo * 55.), sc = smoothstep(1.02 - s * .5, 1.12 - s * .36, n1 * .66 + n2 * .46); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17,.165,.16) * (.6 + .7 * n2), sc * .7) * (1. - .3 * s * hN(vPo * 7.)); mk = mix(mk, vec3(0., .62, .55), sc * .9); }')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mk.g;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mk.b;')
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nif (vD > .03) { vec3 fn = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(mix(normal, fn * sign(dot(fn, normal)), .8 * smoothstep(.03, .11, vD))); nonPerturbedNormal = normal; }')
       .replace('#include <emissivemap_fragment>', 'vec3 lp = texture2D(uLamp, vMapUv).rgb; lp *= 1. - smoothstep(.03, .07, vD); totalEmissiveRadiance += vec3(1.,.05,.03)*lp.r*uL.x + vec3(1.,.95,.85)*lp.g*uL.y + vec3(1.,.4,.03)*lp.b*(uL.z > 50. ? 1.6 : max(0., uL.z*sign(vSx)));')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n material.clearcoat *= mk.r;\n#endif'); };
   body.customProgramCacheKey = () => 'car' + fancy;

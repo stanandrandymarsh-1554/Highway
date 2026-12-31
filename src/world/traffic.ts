@@ -104,7 +104,7 @@ export class Traffic {
   /** Hand a car over to the crash physics, at exactly the speed and place it had. */
   promote(c: Npc) {
     if (c.live || this.cars.reduce((n, o) => n + (o.live ? 1 : 0), 0) >= 7) return; let p = c.phys; const set = { ...STOCK, tc: 0, esc: 0 }; if (!p) { p = c.phys = new Vehicle(roadGround, buildSpec(c.id, set), set); giveShell(p, c.id); c.posed = false; }
-    if (!c.posed) { const a = p.spec.cgToFront, bent = p.wheels.map((w) => w.flat); p.place(c.x - Math.sin(c.yaw) * a, c.z - Math.cos(c.yaw) * a, c.yaw, c.rev ? 0 : c.v); p.vel[0] = c.vx; p.vel[2] = c.vz; p.w[1] = c.w; p.wheels.forEach((w, i) => { w.flat = bent[i]; }); }
+    if (!c.posed) { const a = p.spec.cgToFront, bent = p.wheels.map((w) => [w.flat, w.gone]); p.place(c.x - Math.sin(c.yaw) * a, c.z - Math.cos(c.yaw) * a, c.yaw, c.rev ? 0 : c.v); p.vel[0] = c.vx; p.vel[2] = c.vz; p.w[1] = c.w; p.wheels.forEach((w, i) => { [w.flat, w.gone] = bent[i]; }); }
     if (c.mode !== 'wreck') { c.was = c.mode; c.wasD = c.d; } c.struck = false; c.live = true; c.posed = true; c.mode = 'wreck'; c.timer = 0; c.since = 0; p.shell!.awake = false; this.crash.cars.push(p); }
   private park0(c: Npc) { c.live = false; const i = this.crash.cars.indexOf(c.phys!); if (i >= 0) this.crash.cars.splice(i, 1); }
 
@@ -150,7 +150,7 @@ export class Traffic {
   }
 
   /** Move one car's damage onto another set of physics, when the player changes cars. */
-  static handOver(from: Vehicle | null, to: Vehicle, id: string) { to.shell = null; to.power = to.coolant = 1; to.leak = 0; for (const w of to.wheels) { w.ox = w.oy = w.oz = w.toe = 0; w.flat = false; } if (from?.shell) { to.shell = from.shell; to.power = from.power; to.coolant = from.coolant; to.leak = from.leak; to.wheels.forEach((w, i) => { const f = from.wheels[i]; w.ox = f.ox; w.oy = f.oy; w.oz = f.oz; w.toe = f.toe; w.flat = f.flat; }); to.configure(to.spec, to.setup); } else giveShell(to, id); }
+  static handOver(from: Vehicle | null, to: Vehicle, id: string) { to.shell = null; to.power = to.coolant = 1; to.leak = 0; for (const w of to.wheels) { w.ox = w.oy = w.oz = w.toe = 0; w.flat = w.gone = false; } if (from?.shell) { to.shell = from.shell; to.power = from.power; to.coolant = from.coolant; to.leak = from.leak; to.wheels.forEach((w, i) => { const f = from.wheels[i]; w.ox = f.ox; w.oy = f.oy; w.oz = f.oz; w.toe = f.toe; w.flat = f.flat; w.gone = f.gone; }); to.configure(to.spec, to.setup); } else giveShell(to, id); }
 
   // ---- driving in a lane: car-following (IDM), lane choice, and reactions to the player
   private drive(c: Npc, dt: number, pz: number, pd: number, pvz: number, pyaw: number, pw: number, pL: number, pspeed: number, playing: boolean) {

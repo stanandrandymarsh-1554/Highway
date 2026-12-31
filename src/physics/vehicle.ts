@@ -21,7 +21,7 @@ export interface Wheel {
   temp: number; brakeMod: number; escBrake: number; susp: number; accF: number;
   g: GroundSample; gx: number; gz: number; contact: boolean; px: number; py: number; pz: number;
   drive: number; inertia: number; unsprung: number; staticLoad: number;
-  /** Crash damage: hub pushed out of place (m), wheel knocked out of line (rad), tyre gone. */ ox: number; oy: number; oz: number; toe: number; flat: boolean;
+  /** Crash damage: hub pushed out of place (m), wheel knocked out of line (rad), tyre gone. */ ox: number; oy: number; oz: number; toe: number; flat: boolean; /** Torn off: the car stands on the bare hub. */ gone: boolean;
 }
 
 export class Vehicle {
@@ -31,7 +31,7 @@ export class Vehicle {
   wheels: Wheel[] = [];
   engineW = 80; throttleAct = 0; boost = 0; gear = 1; shiftT = 0; nextGear = 1; sinceShift = 1; clutchTq = 0; cut = false;
   auto = true; steer = 0; steerTorque = 0; tcTrim = 1; absActive = false; tcActive = false; escActive = false;
-  ax = 0; ay = 0; az = 0; time = 0; beta = 0; scrape = 0; impact = 0;
+  ax = 0; ay = 0; az = 0; time = 0; beta = 0; /** Stopped dead against something after a crash: held still until it is pushed or driven off. */ resting = false; scrape = 0; impact = 0;
   private tick = 0; private out: TireOut = { fx: 0, fy: 0, mz: 0, rho: 0 };
   private corners: number[][] = []; private cg: GroundSample = newSample(); private overRev = 0;
   ground: Ground; /** Crumpling bodywork, once something has hit it. */ shell: Shell | null = null; /** 1 = engine fine, 0 = dead. */ power = 1; coolant = 1; leak = 0;
@@ -41,7 +41,7 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) this.wheels.push({
       left: i % 2 === 0, front: i < 2, hx: 0, hz: 0, q: 0, qd: 0, qs: 0, omega: 0, spin: 0, steer: 0, sx: 0, sy: 0, load: 0, rho: 0,
       slideSpeed: 0, fx: 0, fy: 0, vx: 0, kappa: 0, temp: 62, brakeMod: 1, escBrake: 0, susp: 0, accF: 0, g: newSample(), gx: 0, gz: 0,
-      contact: false, px: 0, py: 0, pz: 0, drive: 0, inertia: 1, unsprung: 40, staticLoad: 0, ox: 0, oy: 0, oz: 0, toe: 0, flat: false,
+      contact: false, px: 0, py: 0, pz: 0, drive: 0, inertia: 1, unsprung: 40, staticLoad: 0, ox: 0, oy: 0, oz: 0, toe: 0, flat: false, gone: false,
     });
     this.configure(spec, setup);
   }
@@ -121,7 +121,7 @@ export class Vehicle {
     v[0] += (R[0] * jx + R[3] * jy + R[6] * jz) / m; v[1] += (R[1] * jx + R[4] * jy + R[7] * jz) / m; v[2] += (R[2] * jx + R[5] * jy + R[8] * jz) / m; w[0] += tx / I[0]; w[1] += ty / I[1]; w[2] += tz / I[2];
   }
   /** Straighten everything out again. */
-  repair() { this.shell?.repair(); this.power = this.coolant = 1; this.leak = 0; for (const w of this.wheels) { w.ox = w.oy = w.oz = w.toe = 0; w.flat = false; } this.configure(this.spec, this.setup); }
+  repair() { this.shell?.repair(); this.power = this.coolant = 1; this.leak = 0; for (const w of this.wheels) { w.ox = w.oy = w.oz = w.toe = 0; w.flat = w.gone = false; } this.configure(this.spec, this.setup); }
 
   /** Apply an impulse (N s, world axes) at a world point, e.g. from a collision. */
   impulse(px: number, py: number, pz: number, jx: number, jy: number, jz: number) {
@@ -157,7 +157,7 @@ export class Vehicle {
     let steerTq = 0;
     for (let i = 0; i < 4; i++) {
       const wl = this.wheels[i], f = wl.front, o = this.wheels[i ^ 1];
-      const st = (f ? (wl.left ? stL : stR) : 0) + wl.toe; wl.steer = st; const lie = Math.abs(R[1]), rad = (lie < 0.6 ? s.wheelRadius : s.wheelRadius * Math.sqrt(1 - lie * lie) + 0.1 * lie) - (wl.flat ? 0.055 : 0); // a car on its side stands on the tyre's flank
+      const st = (f ? (wl.left ? stL : stR) : 0) + wl.toe; wl.steer = st; const lie = Math.abs(R[1]), rad = (lie < 0.6 ? s.wheelRadius : s.wheelRadius * Math.sqrt(1 - lie * lie) + 0.1 * lie) - (wl.gone ? s.wheelRadius * 0.42 : wl.flat ? 0.055 : 0); // a car on its side stands on the tyre's flank
       const ry = wl.q;
       // wheel centre in world
       const cx = p[0] + R[0] * wl.hx + R[3] * ry + R[6] * wl.hz, cy = p[1] + R[1] * wl.hx + R[4] * ry + R[7] * wl.hz, cz = p[2] + R[2] * wl.hx + R[5] * ry + R[8] * wl.hz;
@@ -196,11 +196,11 @@ export class Vehicle {
         const lean = R[1] * 0.45; // body roll partly compensated by camber gain
         const cam = -lean + (f ? s.camberF : s.camberR) * (Math.PI / 180) * (wl.left ? 1 : -1);
         tireForce(T, N, f ? s.loadRefF : s.loadRefR, wl.sx + vsx * 0.05 * fade, wl.sy - vy * 0.05 * fade + cam * 0.09 * (1 - fade),
-          wl.slideSpeed, wl.temp, (wl.flat ? 0.5 : 1) * g.mu * (g.loose > 0.3 && set.tires === 3 ? 1.35 : 1), g.loose, this.out);
+          wl.slideSpeed, wl.temp, (wl.gone ? 0.35 : wl.flat ? 0.5 : 1) * g.mu * (g.loose > 0.3 && set.tires === 3 ? 1.35 : 1), g.loose, this.out);
         wl.rho = this.out.rho; wl.fx = this.out.fx; wl.fy = this.out.fy;
         My += this.out.mz;
         if (f) steerTq += this.out.mz;
-        const plough = (g.drag + (wl.flat ? 0.09 : 0)) * N * clamp(spd * 0.5, 0, 1) / Math.max(spd, 0.5); // soft ground
+        const plough = (g.drag + (wl.gone ? 0.35 : wl.flat ? 0.09 : 0)) * N * clamp(spd * 0.5, 0, 1) / Math.max(spd, 0.5); // soft ground
         const lfx = wl.fx - plough * vx, lfy = wl.fy - plough * vy;
         bx += lfx * tx + lfy * sx; by += lfx * ty + lfy * sy; bz += lfx * tz + lfy * sz;
       } else { wl.fx = wl.fy = wl.rho = 0; wl.sx *= 0.98; wl.sy *= 0.98; }

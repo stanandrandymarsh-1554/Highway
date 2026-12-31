@@ -13,10 +13,11 @@ import { OnFoot } from './game/foot.ts';
 import { LockGame, SECURITY } from './game/locks.ts';
 import { roadGround, height, centerX, headingAt, nearestStop, LANES, LANE_END } from './world/road.ts';
 import { DESIGNS } from './cars/designs.ts';
-import { loadConcept, conceptReady, makeCar, setCarEnv } from './cars/visual.ts';
+import { loadConcept, conceptReady, makeCar, setCarEnv, warmPanels } from './cars/visual.ts';
 import { PlayerCar } from './render/player-car.ts';
 import { CameraRig, VIEWS } from './render/camera.ts';
 import { Effects } from './render/effects.ts';
+import { Loose, torn } from './render/loose.ts';
 import { installGrade } from './render/grade.ts';
 import { Audio } from './audio/audio.ts';
 import { Controls } from './ui/controls.ts';
@@ -33,7 +34,7 @@ renderer.toneMapping = THREE.CustomToneMapping; renderer.toneMappingExposure = 0
 const scene = new THREE.Scene(), rig = new CameraRig(), hud = new Hud(), audio = new Audio(), driver = new Driver();
 rig.view = prefs.view; audio.muted = prefs.muted;
 
-const world = new World(scene, renderer), fx = new Effects(scene); setCarEnv(scene.environment!);
+const world = new World(scene, renderer), fx = new Effects(scene), loose = new Loose(scene); setCarEnv(scene.environment!);
 const stops = new Stops(scene, world.noise), traffic = new Traffic(scene, stops, audio), player = new PlayerCar(scene);
 const car = new Vehicle(roadGround, buildSpec(prefs.car, own().setup), own().setup);
 const spin = [0, 0, 0, 0];
@@ -51,7 +52,7 @@ function apply() {
 /** What the car you're getting into has already been through; a car from the garage starts straight. */
 let inherit: Vehicle | null = null; function fresh() { car.configure(buildSpec(prefs.car, own().setup), own().setup); Traffic.handOver(inherit, car, prefs.car); inherit = null; warned = ''; }
 let warned = ''; function condition() { // tell the driver what a crash has done, once each
-  const flat = car.wheels.some((w) => w.flat), s = car.power <= 0.02 ? 'The engine is dead. Reset for a straight car, or find another one.' : car.leak > 0.05 ? 'Radiator holed. The engine will fade soon.' : flat ? 'A tyre has gone.' : car.wheels.some((w) => Math.abs(w.toe) > 0.03) ? 'The suspension is bent. It pulls to one side.' : ''; if (s && s !== warned && car.shell && !car.shell.awake && mode === 'drive' && !foot) { warned = s; toast(s, 4200); } }
+  const flat = car.wheels.some((w) => w.flat), lost = car.wheels.some((w) => w.gone), s = car.power <= 0.02 ? 'The engine is dead. Reset for a straight car, or find another one.' : car.leak > 0.05 ? 'Radiator holed. The engine will fade soon.' : lost ? 'You\'ve lost a wheel. Reset for a straight car, or find another one.' : flat ? 'A tyre has gone.' : car.wheels.some((w) => Math.abs(w.toe) > 0.03) ? 'The suspension is bent. It pulls to one side.' : ''; if (s && s !== warned && car.shell && !car.shell.awake && mode === 'drive' && !foot) { warned = s; toast(s, 4200); } }
 /** Put the current car's front axle at a point, standing still. */
 function seat(x: number, z: number, yaw: number) { const a = car.spec.cgToFront; car.place(x - Math.sin(yaw) * a, z - Math.cos(yaw) * a, yaw, 0); rig.reset(); }
 function setMode(m: typeof mode) {
@@ -99,6 +100,7 @@ function frame(now: number) {
   if (raw < 0.2) { slow = slow * 0.985 + raw * 0.015; if (slow > 1 / 48 && scale > 1 && now > 6000) { scale = Math.max(1, scale * 0.86); slow = 1 / 60; resize(); } }
   const p = controls.update(dt); acc += dt; const drive = mode === 'drive' && !foot; if (mode === 'drive' && (controls.look[0] || controls.look[1])) rig.drag((foot?.job ? 0 : controls.look[0]) * dt * 3, controls.look[1] * dt * 2);
   const inp = driver.update(car, drive ? p : { gas: 0, brake: 0.5, steer: 0, handbrake: 0 }, dt); if (!drive && car.gear < 0) { car.gear = 1; inp.throttle = 0; inp.brake = 0.5; }
+  if (drive && car.power <= 0.02 && Math.abs(car.speed) < 2 && p.gas < 0.05) inp.brake = Math.max(inp.brake, 0.4); // a dead car doesn't roll off by itself
   car.impact = 0; car.scrape = 0; traffic.prepare(dt, car, (x, z, r, o) => world.solidsNear(x, z, r, o), mode === 'drive'); while (acc >= DT) { traffic.drive1(inp, car); for (let i = 0; i < 4; i++) spin[i] += car.wheels[i].omega * DT; acc -= DT; } for (let i = 0; i < 4; i++) spin[i] %= Math.PI * 2;
   for (const h of traffic.crash.impacts) { const d = Math.hypot(h.x - car.pos[0], h.z - car.pos[2]); if (d < 120) audio.crash(h.v * Math.max(0.1, 1 - d / 130)); if (d < 90 && h.v > 2.5) { fx.burst(h, car.vel, own().paint); fx.puff(h.x - world.ox, h.y, h.z - world.oz, h.v); } if (d < 4) rig.jolt = Math.min(1, rig.jolt + h.v / 16); } traffic.crash.impacts.length = 0; for (const s of traffic.crash.broke) world.knock(s, car.vel[0], car.vel[2]); traffic.crash.broke.length = 0; world.topple(dt); condition();
   for (const c of [car, ...traffic.cars.filter((q) => q.phys && q.dist < 80 && q.mode !== 'lane').map((q) => q.phys!)]) if (c.leak > 0.05 && c.coolant > 0 && c.coolant < 0.995) { const f = c.shell!.cage.shape.rearEngine ? -c.spec.cgToRear - 0.2 : c.spec.cgToFront + 0.2; fx.steam(c.pos[0] + c.R[6] * f - world.ox, c.pos[1] + 0.35, c.pos[2] + c.R[8] * f - world.oz, c.leak, dt); }
@@ -108,7 +110,7 @@ function frame(now: number) {
   if (mode !== 'garage') traffic.update(dt, car, mode === 'drive', foot?.me ?? null);
   prompt(dt); rig.person = null; if (foot) { const m = foot.me, c = foot.job?.phase === 'start' ? foot.job.car : null; rig.person = { x: m.x - world.ox, y: height(m.x, m.z) + (m.room ? 0.03 : 0), z: m.z - world.oz, yaw: m.yaw, moving: (m.manual ?? 0) > 0.4, work: foot.job ? (c ? 2 : 1) : 0 }; rig.roof = m.room ? height(m.x, m.z) + 2.88 : Infinity; rig.solids = traffic.solids(m.x, m.z).filter((q) => q.y1 - q.y0 > 1.7 && !q.r && (q.hw > 0.5 || q.hl > 0.5)); }
   player.sync(car, world.ox, world.oz, spin, inp.brake > 0.03 && car.gear >= 0); { const l = player.vis.lean; rig.eye = l ? [eye0[0] + l.x, eye0[1] + l.y, eye0[2] + l.z] : eye0; } player.vis.cockpit(!rig.orbit && !foot && rig.view === 3); if (mode === 'title') rig.orbitA += dt * 0.05;
-  world.aimSun(wx, at ? at.y + 0.8 : car.pos[1], wz); rig.update(car, dt, world.ox, world.oz, car.scrape); fx.update(car, dt, world.ox, world.oz); traffic.render(mode === 'garage' ? 0 : dt, world.ox, world.oz, car, rig.cam);
+  world.aimSun(wx, at ? at.y + 0.8 : car.pos[1], wz); rig.update(car, dt, world.ox, world.oz, car.scrape); fx.update(car, dt, world.ox, world.oz); traffic.render(mode === 'garage' ? 0 : dt, world.ox, world.oz, car, rig.cam); while (torn.length) loose.add(torn.pop()!, world.ox, world.oz); loose.update(mode === 'garage' ? 0 : dt, world.ox, world.oz, [car, ...traffic.cars.filter((c) => c.live).map((c) => c.phys!)]);
   renderer.render(scene, rig.cam); fx.afterRender(); hud.update(car, now); audio.update(car, rig.view === 3 && drive, mode !== 'drive', traffic.nearest, dt, !!foot);
 }
 document.addEventListener('visibilitychange', () => { prev = performance.now(); if (document.hidden) void audio.ctx?.suspend(); else void audio.ctx?.resume(); });
@@ -116,9 +118,9 @@ slow = 1 / 60;
 async function load() { // draw every body once up front so nothing stutters in later
   const bar = $('#bar'), tick = () => new Promise((r) => setTimeout(r)); if (prefs.car === 'concept') try { await loadConcept(); } catch { prefs.car = STARTER; } if (prefs.car === 'concept' && !conceptReady()) prefs.car = STARTER;
   await Promise.all([surfacesReady(), loadPeople()]).catch((e) => console.warn('surfaces', e));
-  for (let i = 0; i < DESIGNS.length; i++) { const v = makeCar(DESIGNS[i].id, false); v.setDriver(i); v.root.position.set(0, -50, 0); scene.add(v.root); renderer.compile(scene, rig.cam); scene.remove(v.root); v.dispose(); bar.style.width = Math.round((i + 1) / DESIGNS.length * 100) + '%'; await tick(); }
+  for (let i = 0; i < DESIGNS.length; i++) { const v = makeCar(DESIGNS[i].id, false); v.setDriver(i); v.root.position.set(0, -50, 0); scene.add(v.root); renderer.compile(scene, rig.cam); scene.remove(v.root); v.dispose(); warmPanels(DESIGNS[i].id); bar.style.width = Math.round((i + 1) / DESIGNS.length * 100) + '%'; await tick(); }
   apply(); setMode('title'); stops.update(car.pos[2], world.ox, world.oz); stops.update(car.pos[2], world.ox, world.oz); traffic.populate(car.pos[2]); ready = true; document.body.classList.add('ready'); requestAnimationFrame((t) => { prev = t; frame(t); });
 }
 load().catch((e) => { console.error(e); $('#go').textContent = 'The game failed to load. Check your connection and reload.'; document.body.classList.add('ready'); });
 watchForUpdates(() => mode === 'title', $('#update'));
-Object.assign(window, { __hw: { car, world, rig, controls, prefs, place, setMode, apply, renderer, traffic, stops, player, seat, lock, action, get foot() { return foot; }, nearestStop, loadConcept, scene, audio, cx: (z: number) => centerX(z) + LANES[1] } });
+Object.assign(window, { __hw: { car, world, loose, rig, controls, prefs, place, setMode, apply, renderer, traffic, stops, player, seat, lock, action, get foot() { return foot; }, nearestStop, loadConcept, scene, audio, cx: (z: number) => centerX(z) + LANES[1] } });

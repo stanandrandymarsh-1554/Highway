@@ -9,8 +9,8 @@ export class Hud {
     if (now - this.last < 32) return; this.last = now; const e = this.els, v = Math.abs(car.speed);
     e.spd.textContent = String(Math.round(v * (this.metric ? 3.6 : 2.23694))); e.unit.textContent = this.metric ? 'km/h' : 'mph'; e.gear.textContent = car.gear < 0 ? 'R' : car.gear === 0 ? 'N' : String(car.gear);
     e.abs.classList.toggle('on', car.absActive); e.tc.classList.toggle('on', car.tcActive); e.esc.classList.toggle('on', car.escActive); e.abs.classList.toggle('off', !car.setup.abs); e.tc.classList.toggle('off', !car.setup.tc); e.esc.classList.toggle('off', !car.setup.esc);
-    const g = this.g, [w, h] = this.fit(this.c, g), red = car.spec.redline, max = red + 500, N = 42, r = Math.min(1, car.rpm / max), gap = 2, bw = (w - gap * (N - 1)) / N;
-    for (let i = 0; i < N; i++) { const t = (i + 0.5) / N, on = t <= r, hot = t * max > red - 350; g.fillStyle = on ? (hot ? '#ff4a2b' : t * max > red - 1300 ? '#ffb347' : '#f4efe6') : hot ? 'rgba(255,74,43,.35)' : 'rgba(244,239,230,.2)'; const bh = h * (0.42 + 0.58 * t); g.fillRect(i * (bw + gap), h - bh, bw, bh); }
+    const g = this.g, [w, h] = this.fit(this.c, g), red = car.spec.redline, max = red + 500, N = 36, r = Math.min(1, car.rpm / max), gap = 2.5, bw = (w - gap * (N - 1)) / N;
+    for (let i = 0; i < N; i++) { const t = (i + 0.5) / N, on = t <= r, hot = t * max > red - 350; g.fillStyle = on ? (hot ? '#ff4a2b' : t * max > red - 1300 ? '#ffb347' : '#f4efe6') : hot ? 'rgba(255,74,43,.35)' : 'rgba(244,239,230,.2)'; g.beginPath(); g.roundRect(i * (bw + gap), 0, bw, h, 1.5); g.fill(); }
     if (this.telemetry) this.drawTelemetry(car);
   }
 

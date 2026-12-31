@@ -12,13 +12,13 @@
 <div id="hud">
   <div class="cluster"><canvas id="tach"></canvas><div class="read"><b id="gear">1</b><span class="speed"><span id="spd">0</span><small id="unit">mph</small></span><span class="lamps"><i id="l-abs">ABS</i><i id="l-tc">TC</i><i id="l-esc">ESC</i></span></div></div>
   <canvas id="telem"></canvas>
-  <div class="tools"><button id="b-garage">Garage</button><button id="b-cam">View</button><button id="b-reset">Reset</button><button id="mute" aria-pressed="false">Mute</button></div>
+  <div class="tools"><button id="b-garage" aria-label="Garage" title="Garage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V9.5L12 4l9 5.5V20M7 20v-7h10v7M7 16.5h10"/></svg></button><button id="b-cam" aria-label="Change view" title="Change view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.2L9 5.5h6L16.800 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.4"/></svg></button><button id="b-reset" aria-label="Repair and reset" title="Repair and reset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.400-5.500M4.500 4v4h4"/></svg></button><button id="mute" aria-label="Mute" title="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500Z"/><path class="on" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="off" d="m16 9.500 5 5m0-5-5 5"/></svg></button></div>
 </div>
 <div id="touch">
-  <div class="steer-zone"><div class="steer"><div class="knob"></div></div></div>
-  <button class="hb">Hand<br>brake</button>
+  <div class="steer-zone"><div class="steer"><i class="fill"></i><i class="mid"></i><div class="knob"></div></div></div>
+  <button class="hb" aria-label="Handbrake"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.800"/><path d="M4.800 5.500a9.600 9.600 0 0 0 0 13M19.200 5.500a9.600 9.600 0 0 1 0 13"/><path class="p" d="M10.500 15V9h2a1.700 1.700 0 0 1 0 3.600h-2"/></svg></button>
   <div class="paddles"><button class="down" aria-label="Shift down">−</button><button class="up" aria-label="Shift up">+</button></div>
-  <div class="pedals"><div class="brk"><span>Brake</span></div><div class="gas"><span>Gas</span></div></div>
+  <div class="pedals"><div class="brk"><i></i><span>Brake</span></div><div class="gas"><i></i><span>Gas</span></div></div>
 </div>
 <aside id="garage"></aside>
 <div id="title"><div class="inner"><h1>Highway</h1><p id="go"><span class="load">Loading<i><b id="bar"></b></i></span><span class="rdy">Tap to drive</span></p>

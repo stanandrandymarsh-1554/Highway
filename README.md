@@ -11,8 +11,8 @@ An endless desert highway with a full vehicle simulation, for iPhone (Home Scree
 
 - `src/physics` – the car. No graphics code, runs at 1000 Hz, tested on its own. All numbers live in `spec.ts`.
 - `src/cars` – every car body, wheel and person, built in code. `designs.ts` holds the shapes; `tools/lineup.html` shows them side by side under `npm run dev`.
-- `src/physics/shell.ts`, `crash.ts` – crashes. Every car is a cage of about 175 masses joined by beams that spring, then bend for good. Other cars and solid objects push on the cage; damage moves the wheels, holes the radiator and kills the engine. `tests/crash.test.ts` is the crash lab, `/tools/wreck.html` shows the results.
-- `src/cars/dents.ts` – bends the visible body, glass and trim to follow the cage.
+- `src/physics/shell.ts`, `crash.ts` – crashes. Every car is a cage of about 175 masses joined by beams that spring, then bend for good. Cars meet as solid lumps, one per cell of the cage, so they can crush but never pass through each other; damage moves the wheels, holes the radiator and kills the engine. `tests/crash.test.ts` is the crash lab, `/tools/wreck.html` shows the results.
+- `src/cars/panels.ts`, `dents.ts` – cut the bodywork into panels along its shut lines. Each follows the cage as stiff sheet metal, folds, hangs open, and tears off if the hit is hard enough. `src/render/loose.ts` is what happens to it after that.
 - `src/cars/walker.ts` – people. Walking and running follow joint-angle curves, with the standing foot pinned to the ground (`/tools/gait.html`).
 - `src/world/interior.ts` – the insides of the market and the diner, and the places people stand or sit in them.
 - `src/world` – road (pure functions of distance), terrain, plants, sky, gas stations and diners (`stops.ts`), traffic, parking and theft (`traffic.ts`).
