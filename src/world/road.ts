@@ -34,16 +34,18 @@ export function lotEdge(dz: number) { const a = Math.abs(dz); return a < LOT.hal
 function lotBlend(d: number, ad: number, z: number) { if (d > -OUTER || ad > OUTER + LOT.depth + 34) return 0; const dz = Math.abs(z - nearestStop(z).z); if (dz > LOT.half + LOT.ramp + 50) return 0; return (1 - smooth(LOT.half + LOT.ramp, LOT.half + LOT.ramp + 50, dz)) * (1 - smooth(LOT.depth + 14, LOT.depth + 34, ad - OUTER)); }
 export const lotAt = (x: number, z: number) => { const sl = slopeX(z), d = (x - centerX(z)) / Math.sqrt(1 + sl * sl); return d < -OUTER && -d - OUTER < lotEdge(z - nearestStop(z).z); };
 
-/** Desert relief away from the road: washes and dunes, rising to buttes far out. */
+const ridged = (x: number, z: number) => 1 - Math.abs(2 * noise(x, z) - 1);
+/** Desert relief away from the road: washes and dunes, then eroded, terraced hills whose flanks are cut by gullies. */
 export function relief(x: number, z: number, ad: number) {
   const k = smooth(OUTER + 3, 130, ad); if (k <= 0) return 0;
-  let h = (noise(x / 38, z / 38) - 0.5) * 1.5 * k + (noise(x / 140 + 9, z / 140) - 0.5) * 9 * k;
-  const far = smooth(260, 1500, ad);
-  if (far > 0) {
-    const m = noise(x / 900 + 31, z / 900 + 7) * 0.7 + noise(x / 330, z / 330 + 3) * 0.3;
-    h += far * (smooth(0.52, 0.66, m) * 95 + m * 46 + smooth(0.5, 0.56, m) * noise(x / 90, z / 90) * 24);
-  }
-  return h;
+  let h = (noise(x / 38, z / 38) - 0.5) * 1.7 * k + (noise(x / 140 + 9, z / 140) - 0.5) * 9 * k + (noise(x / 13, z / 13) - 0.5) * 0.45 * k;
+  const far = smooth(105, 620, ad); if (far <= 0) return h;
+  const wx = x + (noise(x / 210 + 5, z / 210) - 0.5) * 130, wz = z + (noise(x / 210, z / 210 + 11) - 0.5) * 130;
+  const m = noise(wx / 900 + 31, wz / 900 + 7) * 0.6 + noise(wx / 330, wz / 330 + 3) * 0.4, up = smooth(0.40, 0.76, m); if (up <= 0) return h;
+  const r = ridged(wx / 210, wz / 210) * 0.5 + ridged(wx / 88 + 4, wz / 88) * 0.32 + ridged(wx / 37, wz / 37 + 8) * 0.18;
+  const top = up * 175 * (0.42 + 0.8 * r) * far, T = 24, t = top / T + (noise(x / 60, z / 60 + 40) - 0.5) * 0.5 * Math.min(1, top / T), i = Math.floor(t), f = t - i;
+  const step = f < 0.66 ? f / 0.66 * 0.42 : 0.42 + 0.58 * smooth(0.66, 0.94, f); // talus slope, then a band of cliff
+  h += Math.max(0, top * 0.3 + (i + step) * T * 0.7) + (noise(x / 17, z / 17 + 5) - 0.5) * 3.2 * Math.min(1, top / 20); return h;
 }
 
 export function height(x: number, z: number) {

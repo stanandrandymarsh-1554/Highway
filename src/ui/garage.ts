@@ -2,7 +2,7 @@ import { CARS, OPTIONS, STOCK, buildSpec, horsepower, type Setup } from '../phys
 import { DESIGNS, designOf } from '../cars/designs.ts';
 
 export interface Owned { setup: Setup; paint: string }
-export interface Prefs { car: string; owned: Record<string, Owned>; view: number; steer: 'slide' | 'tilt'; muted: boolean; metric: boolean; telemetry: boolean; counter: number }
+export interface Prefs { car: string; owned: Record<string, Owned>; view: number; steer: 'slide' | 'tilt'; muted: boolean; metric: boolean; telemetry: boolean; counter: number; walked?: boolean }
 export const STARTER = 'hatch';
 const fresh = (): Prefs => ({ car: STARTER, owned: { [STARTER]: { setup: { ...STOCK }, paint: DESIGNS[0].colors[0] } }, view: 0, steer: 'slide', muted: false, metric: false, telemetry: false, counter: 0.65 });
 export function loadPrefs(): Prefs {

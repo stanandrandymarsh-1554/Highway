@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { centerX, headingAt, height, stopAt, nearestStop, lotEdge, LOT, OUTER, type Stop } from './road.ts';
+import { ASPHALT, maps } from './surfaces.ts';
 
 export interface Box { x: number; z: number; yaw: number; hw: number; hl: number }
 export interface Stall { x: number; z: number; yaw: number; dz: number; e: number; taken: object | null }
@@ -19,15 +20,38 @@ export class Stops {
   sites = new Map<number, Site>(); private scene: THREE.Scene; private lotMat: THREE.MeshStandardMaterial; private std = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }); private glassMat = new THREE.MeshStandardMaterial({ color: 0x2e444c, roughness: 0.06, metalness: 0.3, envMapIntensity: 1 }); private proto: Record<string, THREE.Object3D> = {};
   constructor(scene: THREE.Scene, noise: THREE.Texture) {
     this.scene = scene; this.lotMat = new THREE.MeshStandardMaterial({ roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    this.lotMat.onBeforeCompile = (s) => { s.uniforms.tN = { value: noise }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aLot; varying vec4 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = aLot;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tN; varying vec4 vL; float ln(float x, float w){ float f = max(fwidth(x), 1e-4); return clamp((w*.5-abs(x))/f+.5,0.,1.)*min(1.,w/f); }').replace('#include <color_fragment>', `
-        float e = vL.x, dz = vL.y; vec4 a = texture2D(tN, vL.xy/40.), b = texture2D(tN, vL.xy/7.), g = texture2D(tN, vL.xy);
-        vec3 c = vec3(.105,.099,.092)*(.7+.6*a.r)*(.7+.6*g.g); c = mix(c, vec3(.02), (1.-smoothstep(.01,.05,texture2D(tN, vL.xy/47.+.3).b))*.55*smoothstep(.48,.6,a.a));
-        float gas = vL.z; vec2 q = abs(vec2(e-19., dz+28.)) - vec2(8., 14.); float pad = gas*step(max(q.x,q.y), 0.); vec3 con = vec3(.40,.375,.335)*(.8+.35*a.r)*(.85+.3*g.g); con *= 1.-.45*max(ln(mod(e-19.,4.)-2.,.03), ln(mod(dz,4.)-2.,.03)); con *= 1.-.5*smoothstep(.55,.75,b.r)*a.a; c = mix(c, con, pad);
-        float s0 = gas > .5 ? 7. : -43.5, s1 = gas > .5 ? 50.5 : 43.5; float inr = step(s0-.1,dz)*step(dz,s1+.1); float m = ln(mod(dz-s0+1.45,2.9)-1.45,.1)*step(33.6,e)*step(e,38.9)*inr;
-        c = mix(c, vec3(.62,.61,.57), m*(.5+.5*smoothstep(.3,.6,b.a))); c *= 1.-.35*smoothstep(.62,.8,b.r)*step(33.6,e)*inr;
-        float walk = step(39.2,e)*step(s0-1.,dz)*step(dz,s1+1.); c = mix(c, vec3(.46,.43,.38)*(.85+.3*a.r)*(1.-.4*ln(mod(dz,1.5)-.75,.02)), walk);
-        c = mix(c, vec3(.5,.29,.15), smoothstep(.52,.72,a.a*.55+b.r*.45)*.55*smoothstep(8.,0.,min(vL.w, 9.)) ); diffuseColor.rgb = c;`); };
+    this.lotMat.onBeforeCompile = (s) => { Object.assign(s.uniforms, { tN: { value: noise }, tA: { value: maps.asphaltN }, tG: { value: maps.gravel }, tGn: { value: maps.gravelN } }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aLot; varying vec4 vL;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvL = aLot;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+        ${ASPHALT}
+        uniform sampler2D tG, tGn; varying vec4 vL; float gRough; vec3 gBump;
+        float box2(vec2 q, vec2 h) { vec2 v = abs(q) - h; float d = max(v.x, v.y), f = max(fwidth(d), 1e-4); return clamp(0.5 - d / f, 0.0, 1.0); }
+        float arrow(vec2 q) { float shaft = box2(q + vec2(0.0, 0.55), vec2(0.09, 0.75)); float t = (0.95 - q.y) * 0.55, d = abs(q.x) - t * 0.8, f = max(fwidth(d), 1e-4); return max(shaft, clamp(0.5 - d / f, 0.0, 1.0) * step(0.15, q.y) * step(q.y, 0.95)); }`).replace('#include <color_fragment>', `
+        float e = vL.x, dz = vL.y, gas = vL.z, fw = max(fwidth(e), fwidth(dz)), dist = length(vViewPosition); vec2 p = vec2(-e, dz), n; float rough;
+        vec4 a = texture2D(tN, p / 40.0), b = texture2D(tN, p / 7.0), g = texture2D(tN, p / 2.3);
+        float s0 = gas > 0.5 ? 7.0 : -43.5, s1 = gas > 0.5 ? 50.5 : 43.5, inr = step(s0 - 0.1, dz) * step(dz, s1 + 0.1), bay = floor((dz - s0) / 2.9), bx = mod(dz - s0, 2.9) - 1.45;
+        // where cars run, the surface is polished and darker
+        float lane1 = exp(-pow((e - 27.0) / 3.4, 2.0)), track = clamp(lane1 * 0.7 + exp(-pow((abs(bx) - 0.75) / 0.25, 2.0)) * inr * step(33.6, e) * step(e, 39.0) * 0.6, 0.0, 1.0);
+        vec3 c = asphalt(p, track, fw, n, rough); c *= 1.0 - 0.22 * track;
+        // patched trenches
+        { float q, m = patchAt(vec2(e - 12.5, dz - 14.0), vec2(0.75, 34.0), q); c = mix(c, c * 0.62, m); c = mix(c, vec3(0.013), q * 0.8); m = patchAt(vec2(e - 25.0, dz + 6.0), vec2(4.4, 2.6), q); c = mix(c, c * 1.35, m); c = mix(c, vec3(0.013), q * 0.8); m = patchAt(vec2(e - 29.5, dz - 31.0), vec2(1.9, 3.4), q); c = mix(c, c * 0.55, m); c = mix(c, vec3(0.013), q * 0.8); }
+        // concrete slab under the pumps, jointed, stained where cars stand
+        { vec2 q = vec2(e - 19.0, dz + 28.0); float pad = gas * box2(q, vec2(8.6, 14.5)); vec3 con = vec3(0.43, 0.405, 0.36) * (0.72 + 0.5 * a.r) * (0.82 + 0.36 * b.a) * (0.93 + 0.14 * g.g); float slab = hash1(floor(vec2(q.x + 8.6, q.y + 14.5) / vec2(4.3, 4.143))); con *= 0.88 + 0.24 * slab; float jx = ln(mod(q.x + 8.6 + 2.15, 4.3) - 2.15, 0.03), jz = ln(mod(q.y + 14.5 + 2.07, 4.143) - 2.07, 0.03); con *= 1.0 - 0.7 * max(jx, jz);
+          float lx = min(min(abs(q.x + 6.1), abs(q.x + 1.9)), min(abs(q.x - 1.9), abs(q.x - 6.1))); con *= 1.0 - 0.6 * smoothstep(1.3, 0.1, lx + (b.a - 0.5) * 1.5) * smoothstep(0.35, 0.65, a.a * 0.5 + b.r * 0.5); float cr = texture2D(tN, p / 21.0).b; con *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.03 + fw * 0.5, cr)) * smoothstep(0.5, 0.6, a.a) * (1.0 - smoothstep(0.03, 0.12, fw)); c = mix(c, con, pad); rough = mix(rough, 0.86, pad); n = mix(n, (vec2(b.g, g.a) - 0.5) * 0.12, pad); }
+        // oil: a pool under each engine and stray drips
+        { float rn = hash1(vec2(bay, gas + 3.0)); float r = length(vec2(bx - 0.3 * (rn - 0.5), (e - 37.0 - rn) * 0.8)) + (b.a - 0.5) * 0.7 + (g.a - 0.5) * 0.25; float oil = smoothstep(0.55, 0.12, r) * inr * step(33.0, e) * smoothstep(0.15, 0.6, rn); float drip = smoothstep(0.70, 0.76, texture2D(tN, p / 9.0 + 0.2).a) * smoothstep(0.55, 0.7, b.r) * 0.6; oil = max(oil * 0.85, drip); c *= 1.0 - 0.72 * oil; rough = mix(rough, 0.48, oil * 0.8); n *= 1.0 - 0.5 * oil; }
+        // tyre scrubs curling out of the bays
+        { float rn = hash1(vec2(bay, 7.0)), t = clamp((33.4 - e) / 6.0, 0.0, 1.0), off = t * t * 2.6 * (rn > 0.5 ? 1.0 : -1.0); c *= 1.0 - 0.45 * inr * step(0.45, rn) * step(27.5, e) * step(e, 34.5) * (1.0 - t) * max(ln(bx - off - 0.75, 0.17), ln(bx - off + 0.75, 0.17)) * (0.4 + 0.6 * b.a); }
+        // paint, chipped
+        float wear = smoothstep(0.30, 0.52, b.a * 0.5 + g.r * 0.3 + texture2D(tA, p / 0.8).b * 0.28 * (1.0 - smoothstep(0.01, 0.05, fw)) + 0.05);
+        float m = ln(mod(dz - s0 + 1.45, 2.9) - 1.45, 0.1) * box2(vec2(e - 36.2, dz - (s0 + s1) * 0.5), vec2(2.7, (s1 - s0) * 0.5 + 0.1));
+        m = max(m, arrow(vec2(-(e - 24.6), mod(dz + 9.0, 30.0) - 15.0))); m = max(m, ln(e - 30.9, 0.1) * step(s0, dz) * step(dz, s1) * step(mod(dz, 3.0), 1.5) * 0.7);
+        float hatch = ln(mod(e + dz, 1.1) - 0.55, 0.14) * box2(vec2(e - 37.0, dz - s0 + 1.9), vec2(1.9, 1.7)) * gas; m *= 0.2 + 0.75 * wear; hatch *= 0.2 + 0.75 * wear;
+        c = mix(c, vec3(0.64, 0.63, 0.59), m); c = mix(c, vec3(0.62, 0.40, 0.05), hatch); rough = mix(rough, 0.6, max(m, hatch)); n *= 1.0 - 0.5 * max(m, hatch);
+        // pavement in front of the shop, with a painted kerb edge
+        { float walk = smoothstep(39.18, 39.22, e) * step(s0 - 1.0, dz) * step(dz, s1 + 1.0); vec3 w = vec3(0.47, 0.44, 0.385) * (0.72 + 0.45 * a.r) * (0.84 + 0.32 * b.a) * (0.94 + 0.12 * g.g); w *= 1.0 - 0.55 * max(ln(mod(dz, 1.5) - 0.75, 0.02), ln(e - 40.9, 0.02)); w *= 1.0 - 0.5 * smoothstep(0.66, 0.74, texture2D(tN, p / 5.0).a) ; float kerb = ln(e - 39.3, 0.17); w = mix(w, vec3(0.60, 0.10, 0.06), kerb * wear * 0.8); c = mix(c, w, walk); c *= 1.0 - 0.6 * smoothstep(0.35, 0.0, abs(e - 39.12)) * step(e, 39.19) * inr; rough = mix(rough, 0.85, walk); n = mix(n, (vec2(b.g, g.a) - 0.5) * 0.12, walk); }
+        // the desert creeping back in from the edges
+        { float s = smoothstep(0.42, 0.66, a.a * 0.5 + b.r * 0.4 + g.a * 0.12) * smoothstep(9.0, 0.0, min(vL.w, 9.0)); vec3 sd = vec3(0.52, 0.31, 0.165) * mix(vec3(1.0), texture2D(tG, p / 2.0).rgb / 0.225, 0.6 * (1.0 - smoothstep(18.0, 60.0, dist))); vec3 gn = texture2D(tGn, p / 2.0).rgb; c = mix(c, sd, s * 0.85); n = mix(n, vec2(gn.r - 0.5, 0.5 - gn.g) * (1.0 - smoothstep(18.0, 60.0, dist)), s); rough = mix(rough, 0.95, s); }
+        gRough = rough; gBump = vec3(n.x, 0.0, n.y); diffuseColor.rgb = c;`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;').replace('#include <normal_fragment_maps>', 'normal = normalize(normal + (viewMatrix * vec4(gBump, 0.0)).xyz);'); };
     this.build();
   }
 
@@ -61,6 +85,7 @@ export class Stops {
     if (gas) { put('canopy', 19, -28); const q = sitePoint(stop, 19, -28), c = Math.cos(q.h), t = Math.sin(q.h); for (const x of [-4, 4]) s.boxes.push({ x: q.x + x * c, z: q.z - x * t, yaw: q.h, hw: 0.55, hl: 9.8 }); for (const [x, z] of [[-6.1, -4], [-1.9, 4], [1.9, -4], [6.1, 4]]) { const e = 19 - x, dz = -28 + z, w = sitePoint(stop, e, dz); s.pumps.push({ x: w.x, z: w.z, yaw: w.h, dz, e, taken: null }); } }
     for (const dz of [-45, 0, 45]) put('lamp', 5.5, dz, [[0, 0]], 0.25, 0.25);
     const s0 = gas ? 7 : -43.5, n = gas ? 15 : 30; for (let i = 0; i < n; i++) { const dz = s0 + 1.45 + i * 2.9, q = sitePoint(stop, 36.1, dz); s.stalls.push({ x: q.x, z: q.z, yaw: q.h - Math.PI / 2, dz, e: 36.1, taken: null }); }
+    { const g = s.stalls.map((t) => { const q = sitePoint(stop, 38.75, t.dz), b = box(0.16, 0.13, 1.7, 0xa8a297, 0, -0.02, 0); b.rotateY(q.h); b.translate(q.x - o.x, height(q.x, q.z), q.z - o.z); return b; }), m = new THREE.Mesh(mergeGeometries(g)!, this.std); m.castShadow = m.receiveShadow = true; s.group.add(m); }
     const d = sitePoint(stop, 41.4, shopDz); s.door = { x: d.x, z: d.z }; s.group.userData = { x: o.x, z: o.z }; return s;
   }
 

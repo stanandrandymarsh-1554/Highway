@@ -5,7 +5,8 @@ import { makeGroundMaterial, makeNoiseTexture } from './ground-material.ts';
 import { Props, type PropSet } from './props.ts';
 
 const CHUNK = 256, ROWS = 48, AHEAD = 12, BEHIND = 3;
-const half = [0, 3.5, 5.6, INNER, LANE0, LANE0 + LANE_W, LANE0 + 2 * LANE_W, LANE_END, OUTER, OUTER + 0.6, OUTER + 2, OUTER + 4, OUTER + 7, 34, 40, 48, 58, 70, 84, 100, 120, 145, 175, 210, 255, 310, 380, 460, 560, 690, 850, 1050, 1300, 1600, 2000, 2600, 3400];
+const span = (a: number, b: number, s: number) => { const o: number[] = []; for (let v = a; v < b; v += s) o.push(v); return o; };
+const half = [0, 3.5, 5.6, INNER, LANE0, LANE0 + LANE_W, LANE0 + 2 * LANE_W, LANE_END, OUTER, OUTER + 0.6, OUTER + 2, OUTER + 4, OUTER + 7, 34, 40, 48, 58, 69, 80, 92, 105, ...span(119, 260, 15), ...span(260, 900, 21), ...span(900, 1700, 54), 1750, 2100, 2700, 3400];
 const COLS = [...half.slice(1).reverse().map((v) => -v), ...half];
 const NC = COLS.length;
 

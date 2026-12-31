@@ -25,3 +25,9 @@ and an installed app offers the new version the next time it is opened.
 
 Mirage Concept model: "Car Concept" © 2024 Darmstadt Graphics Group GmbH, by Eric Chadwick, from a public-domain model by Unity Fan.
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: logos removed, meshes merged and simplified, recompressed.
+
+## People, ground and rocks
+
+- **People** (`src/assets/people.glb`): built by `tools/make-people.py` from MakeHuman character data, CC0 1.0 (Data Collection AB, Joel Palmius, Jonas Hauquier), as packaged in the `ara3d-data` npm package. The walk, run and other poses are made in code (`src/cars/walker.ts`). See them all at `/tools/cast.html` on the dev server.
+- **Gravel, rock, boulder and shrubs**: from Poly Haven scans, CC0 (`coast_land_rocks_02`, `boulder_01`, `didelta_spinosa`), cut down by `tools/make-ground.py` and `tools/make-boulder.mjs`. The asphalt map is generated.
+- **Break-ins** (`src/game/locks.ts`): each car's security is set in `SECURITY`. The mini-games are invented.

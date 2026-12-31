@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { centerX, headingAt, height, noise, nearestStop, INNER, OUTER, LOT } from './road.ts';
 import { mulberry } from './ground-material.ts';
+import { boulders, maps } from './surfaces.ts';
 
 const col = (g: THREE.BufferGeometry, r: number, gg: number, b: number, fn?: (x: number, y: number, z: number) => number) => {
   const p = g.attributes.position, a = new Float32Array(p.count * 3);
@@ -9,31 +10,22 @@ const col = (g: THREE.BufferGeometry, r: number, gg: number, b: number, fn?: (x:
   g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
 };
 
-function shrubTexture(seed: number, dry: boolean) {
-  const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d')!, r = mulberry(seed);
-  const twig = (x: number, y: number, a: number, l: number, d: number) => {
-    const x2 = x + Math.cos(a) * l, y2 = y - Math.sin(a) * l;
-    const t = 1 - y / S, L = 0.55 + t * 0.6; g.lineWidth = Math.max(0.8, d * 0.9);
-    g.strokeStyle = dry ? `rgb(${150 * L},${118 * L},${74 * L})` : `rgb(${92 * L},${76 * L},${52 * L})`;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke();
-    if (d <= 2) for (let i = 0; i < 5; i++) { const s = 1.5 + r() * 3.2, k = L * (0.7 + r() * 0.6); g.fillStyle = dry ? `rgb(${182 * k},${148 * k},${92 * k})` : `rgb(${112 * k},${116 * k},${64 * k})`; g.beginPath(); g.ellipse(x2 + (r() - 0.5) * 16, y2 + (r() - 0.5) * 16, s, s * 0.5, r() * 3, 0, 7); g.fill(); }
-    if (d > 0) for (let i = 0; i < 2 + (r() > 0.5 ? 1 : 0); i++) twig(x2, y2, a + (r() - 0.5) * 1.1, l * (0.68 + r() * 0.2), d - 1);
-  };
-  for (let i = 0; i < 9; i++) twig(S / 2 + (r() - 0.5) * 26, S - 3, 0.35 + (i / 8) * 2.44 + (r() - 0.5) * 0.2, 36 + r() * 16, 4);
-  // give empty texels the leaf colour so mipmaps don't fringe
-  const im = g.getImageData(0, 0, S, S).data, px = new Uint8Array(S * S * 4), base = dry ? [150, 121, 76] : [98, 98, 58];
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const s = (y * S + x) * 4, d = ((S - 1 - y) * S + x) * 4, a = im[s + 3] / 255; for (let k = 0; k < 3; k++) px[d + k] = im[s + k] * a + base[k] * (1 - a); px[d + 3] = im[s + 3]; }
-  const t = new THREE.DataTexture(px, S, S, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; return t;
-}
-function shrubGeo() {
+/** Crossed cards cut from baked renders of a scanned shrub. dry picks the straw half of the sheet. */
+function shrubGeo(dry: boolean) {
   const parts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 3; i++) { const g = new THREE.PlaneGeometry(1.7, 1.15); g.translate(0, 0.52, (i - 1) * 0.12); g.rotateY(i * Math.PI / 3 + 0.2); const n = g.attributes.normal; for (let k = 0; k < n.count; k++) n.setXYZ(k, 0, 1, 0); parts.push(g); }
+  for (let i = 0; i < 4; i++) { const g = new THREE.PlaneGeometry(1.7, 1.55), u = g.attributes.uv, k = i % 2; for (let j = 0; j < 4; j++) u.setXY(j, (dry ? 0.5 : 0) + k * 0.25 + 0.002 + u.getX(j) * 0.246, u.getY(j) * 0.496 + 0.002); g.translate(0, 0.7, 0); g.rotateX((i > 1 ? 1 : -1) * 0.12); g.rotateY(i * Math.PI / 4 + 0.2); const n = g.attributes.normal, p = g.attributes.position; for (let j = 0; j < 4; j++) { const v = new THREE.Vector3(p.getX(j), 0.9, p.getZ(j)).normalize(); n.setXYZ(j, v.x, v.y, v.z); } parts.push(g); }
   return mergeGeometries(parts)!;
 }
-function rockGeo() {
-  const g = new THREE.IcosahedronGeometry(1, 3), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 0.72 + noise(x * 1.7 + 9, z * 1.7 + y * 2.3) * 0.5 + noise(x * 5 + y * 4, z * 5) * 0.13; p.setXYZ(i, x * k, Math.max(-0.4, y * k * 0.72), z * k); }
-  g.computeVertexNormals(); return col(g, 0.42, 0.29, 0.2, (x, y, z) => 0.65 + noise(x * 6, z * 6 + y * 5) * 0.6);
+/** Boulder material: the seamless rock map projected from three sides, so any size or turn works without seams. */
+function rockMat() {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  m.onBeforeCompile = (s) => { s.uniforms.tR = { value: maps.rock }; s.uniforms.tRn = { value: maps.rockN };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO, vON;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO = position * length(instanceMatrix[1].xyz) + instanceMatrix[3].y * 0.13; vON = normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tR, tRn; varying vec3 vO, vON; vec3 rB;').replace('#include <color_fragment>', `
+      vec3 w = pow(abs(normalize(vON)), vec3(3.0)); w /= w.x + w.y + w.z; vec3 q = vO / 1.3; vec3 rc = texture2D(tR, q.zy).rgb * w.x + texture2D(tR, q.xz).rgb * w.y + texture2D(tR, q.xy).rgb * w.z, rn = texture2D(tRn, q.zy).rgb * w.x + texture2D(tRn, q.xz).rgb * w.y + texture2D(tRn, q.xy).rgb * w.z;
+      vec3 r4 = texture2D(tR, q.xz * 0.21 + q.y * 0.1).rgb; float v = clamp(vColor.r, 0.0, 1.3); diffuseColor.rgb = vec3(0.56, 0.315, 0.185) * rc / 0.225 * mix(vec3(1.0), r4 / 0.225, 0.4) * v * v * (0.65 + 0.7 * rn.b); rB = vec3(rn.r - 0.5, 0.0, 0.5 - rn.g) * 1.3;`)
+      .replace('#include <normal_fragment_maps>', 'normal = normalize(normal + (viewMatrix * vec4(rB, 0.0)).xyz);'); };
+  return m;
 }
 function saguaroGeo(seed: number) {
   const r = mulberry(seed), parts: THREE.BufferGeometry[] = [];
@@ -72,10 +64,11 @@ export class Props {
   constructor() {
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true, ...o });
     const add = (k: string, g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], n: number) => { const i = new THREE.InstancedMesh(g, m, n); i.frustumCulled = false; i.count = 0; this.meshes[k] = i; this.group.add(i); };
-    const bush = (s: number, dry: boolean) => { const m = new THREE.MeshStandardMaterial({ map: shrubTexture(s, dry), alphaTest: 0.32, side: THREE.DoubleSide, roughness: 1 });
-      m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); }; return m; }; // light both faces from above
-    const sg = shrubGeo(); add('bushA', sg, bush(3, false), 2600); add('bushB', sg, bush(11, true), 2600);
-    add('rock', rockGeo(), std({}), 700); add('cactusA', saguaroGeo(4), std({ roughness: 0.8 }), 140); add('cactusB', saguaroGeo(21), std({ roughness: 0.8 }), 140);
+    const bm = new THREE.MeshStandardMaterial({ color: new THREE.Color(2.1, 2.0, 1.8), map: maps.shrubs, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1 });
+    bm.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;').replace('#include <map_fragment>', `#include <map_fragment>
+      diffuseColor.a *= 1.0 + 0.5 * clamp(log2(max(length(dFdx(vMapUv)), length(dFdy(vMapUv))) * 1024.0), 0.0, 3.0);`); }; // light both faces from above, and keep far bushes from thinning out
+    add('bushA', shrubGeo(false), bm, 3600); add('bushB', shrubGeo(true), bm, 3600);
+    const rm = rockMat(); add('rock', boulders[1], rm, 800); add('rockBig', boulders[0], rm, 90); add('cactusA', saguaroGeo(4), std({ roughness: 0.8 }), 140); add('cactusB', saguaroGeo(21), std({ roughness: 0.8 }), 140);
     add('pole', poleGeo(), std({}), 80); add('post', postGeo(), std({ roughness: 0.5 }), 160);
     const back = new THREE.MeshStandardMaterial({ color: 0x8d8d88, metalness: 0.7, roughness: 0.5 });
     for (let k = 0; k < 2; k++) { const face = new THREE.MeshStandardMaterial({ map: signTexture(k), roughness: 0.55 }); const w = k ? 4.2 : 1.5, h = k ? 2.1 : 1.9, g = new THREE.BoxGeometry(w, h, 0.03); g.translate(0, 2.2 + h / 2, 0); add('sign' + k, g, [back, back, back, back, back, face], 12); }
@@ -91,9 +84,11 @@ export class Props {
       const wz = z0 + z; if (d < -OUTER && d > -(OUTER + LOT.depth + 16) && Math.abs(wz - nearestStop(wz).z) < LOT.half + LOT.ramp + 6) return; const x = centerX(wz) + d / Math.cos(headingAt(wz)); e.set((r() - 0.5) * tilt, rot, (r() - 0.5) * tilt); q.setFromEuler(e); s.set(scale * (0.9 + r() * 0.2), scale, scale * (0.9 + r() * 0.2)); p.set(x - x0, height(x, wz) - sink, z);
       (out[k] ||= []).push(new THREE.Matrix4().compose(p, q, s)); };
     const side = () => (r() < 0.5 ? -1 : 1), far = (a: number, b: number) => a + (b - a) * Math.pow(r(), 1.7);
-    for (let i = 0; i < 300; i++) { const d = side() * far(OUTER + 3.5, 330), z = r() * CHUNK; if (noise((z0 + z) / 45, d / 45) < 0.36) continue; put(r() < 0.6 ? 'bushA' : 'bushB', d, z, 0.45 + r() * r() * 1.25, undefined, 0.15, 0.04); }
+    for (let i = 0; i < 430; i++) { const d = side() * far(OUTER + 3.5, 460), z = r() * CHUNK; if (noise((z0 + z) / 45, d / 45) < 0.36) continue; put(r() < 0.6 ? 'bushA' : 'bushB', d, z, 0.45 + r() * r() * 1.25, undefined, 0.15, 0.04); }
     for (let i = 0; i < 9; i++) put(r() < 0.3 ? 'bushA' : 'bushB', (r() - 0.5) * (INNER - 2) * 2, r() * CHUNK, 0.3 + r() * 0.35, undefined, 0.2);
-    for (let i = 0; i < 44; i++) put('rock', side() * far(OUTER + 6, 260), r() * CHUNK, 0.08 + r() ** 5 * 1.7, undefined, 0.6);
+    for (let i = 0; i < 30; i++) put('rock', side() * far(OUTER + 6, 260), r() * CHUNK, 0.08 + r() ** 4 * 0.75, undefined, 0.9, 0.05);
+    for (let i = 0; i < 5; i++) { const d = side() * (OUTER + 12 + r() * 100), z = r() * CHUNK, S = 0.8 + r() * r() * 2.2; put('rockBig', d, z, S, undefined, 0.5, S * 0.18); for (let k = 0; k < 5; k++) put('rock', d + (r() - 0.5) * 9 * S, Math.min(CHUNK - 1, Math.max(0, z + (r() - 0.5) * 9 * S)), S * (0.12 + r() * 0.35), undefined, 1.5, 0.05); }
+    for (let i = 0; i < 60; i++) { const d = side() * (130 + r() * 620), z = r() * CHUNK, wz = z0 + z, x = centerX(wz) + d / Math.cos(headingAt(wz)), rise = Math.abs(height(x + 7, wz) - height(x - 7, wz)) + Math.abs(height(x, wz + 7) - height(x, wz - 7)); if (rise > 3.5) { const S = 0.9 + r() * r() * 4.2; put('rock', d, z, S, undefined, 1.2, S * 0.3); } } // fallen blocks under the cliffs
     for (let i = 0; i < 10; i++) if (r() < 0.75) put(r() < 0.5 ? 'cactusA' : 'cactusB', side() * far(OUTER + 14, 300), r() * CHUNK, 0.65 + r() * 0.5, undefined, 0.05);
     for (let z = 0; z < CHUNK; z += 64) { put('pole', -(OUTER + 66), z, 1, headingAt(z0 + z)); put('post', -(OUTER + 0.9), z + 20, 1, headingAt(z0 + z)); put('post', OUTER + 0.9, z + 52, 1, headingAt(z0 + z)); }
     const m = ((ci % 9) + 9) % 9;

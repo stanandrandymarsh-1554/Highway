@@ -19,17 +19,3 @@ export function driver(v: number, reach = [0, 0.24, 0.42]) {
     c = { torso: mergeGeometries(p)!, head: head(v) }; cacheS.set(v, c); }
   const g = new THREE.Group(), t = new THREE.Mesh(c.torso, personMat), h = new THREE.Mesh(c.head, personMat); h.position.set(0, 0.55, -0.12); g.add(t, h); return { group: g, head: h, torso: t };
 }
-
-/** Walking figure with a simple gait. Origin at the feet, facing +z. */
-export class Walker {
-  root = new THREE.Group(); private legs: THREE.Group[] = []; private shins: THREE.Group[] = []; private arms: THREE.Group[] = []; private fore: THREE.Group[] = []; private t = Math.random() * 6; private body = new THREE.Group();
-  constructor(v: number) {
-    const sh = SHIRT[(v * 2 + 1) % 7], sk = SKIN[v % 5], pa = PANTS[v % 4], mesh = (...g: THREE.BufferGeometry[]) => { const m = new THREE.Mesh(g.length > 1 ? mergeGeometries(g)! : g[0], personMat); m.castShadow = true; return m; };
-    const hd = mesh(head(v)); hd.position.y = 1.5; this.body.add(hd, mesh(part(cap(0.155, 0.3), sh, 1.12, 1, 0.7, 0, 1.2, 0), part(cap(0.14, 0.07), pa, 1.08, 1, 0.75, 0, 0.94, 0))); this.root.add(this.body);
-    for (const s of [1, -1]) { const l = new THREE.Group(), k = new THREE.Group(); l.position.set(s * 0.09, 0.9, 0); k.position.y = -0.42; l.add(mesh(limb(V(0, 0, 0), V(0, -0.4, 0), 0.075, pa)), k); k.add(mesh(limb(V(0, 0, 0), V(0, -0.38, 0), 0.055, pa), part(ball(0.06), 0x1c1712, 0.85, 0.7, 1.9, 0, -0.44, 0.05))); this.body.add(l); this.legs.push(l); this.shins.push(k);
-      const a = new THREE.Group(), f = new THREE.Group(); a.position.set(s * 0.215, 1.4, 0); f.position.y = -0.28; a.add(mesh(limb(V(0, 0, 0), V(s * 0.02, -0.26, 0), 0.047, sh)), f); f.add(mesh(limb(V(0, 0, 0), V(0, -0.22, 0.02), 0.035, v % 2 ? sh : sk), part(ball(0.043), sk, 0.7, 1.1, 1, 0, -0.29, 0.02))); this.body.add(a); this.arms.push(a); this.fore.push(f); }
-  }
-  /** speed in m/s; angry waves both arms */
-  pose(dt: number, speed: number, angry = false) { const run = speed > 2.6; this.t += dt * (speed > 0.1 ? (run ? 3.2 + speed * 1.35 : 2.2 + speed * 2.6) : 0); const s = Math.sin(this.t), k = speed > 0.1 ? (run ? 0.66 : 0.42) : 0; this.legs.forEach((l, i) => { const p = i ? -s : s; l.rotation.x = -p * k; this.shins[i].rotation.x = Math.max(0, Math.sin(this.t + (i ? Math.PI : 0) + 2.1)) * k * 1.7; });
-    this.arms.forEach((a, i) => { const p = i ? s : -s; a.rotation.x = angry ? -2.6 + Math.sin(performance.now() / 90 + i * 2) * 0.4 : -p * k * 0.9; a.rotation.z = (i ? -1 : 1) * (angry ? 0.35 : 0.08); this.fore[i].rotation.x = run ? -1.4 : -0.25; }); this.body.position.y = Math.abs(Math.cos(this.t)) * k * 0.05 - k * 0.03; this.body.rotation.x = run ? 0.13 : 0; }
-}

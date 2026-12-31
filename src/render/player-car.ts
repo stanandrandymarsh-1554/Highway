@@ -6,7 +6,7 @@ import { makeCar, contactShadow, type CarVisual } from '../cars/visual.ts';
 export class PlayerCar {
   vis!: CarVisual; private scene: THREE.Scene; private blob = contactShadow(); private m = new THREE.Matrix4(); private X = new THREE.Vector3(); private F = new THREE.Vector3(); private N = new THREE.Vector3();
   constructor(scene: THREE.Scene) { this.scene = scene; scene.add(this.blob); }
-  swap(id: string, hex: string) { if (this.vis) { this.scene.remove(this.vis.root); this.vis.dispose(); } this.vis = makeCar(id, true); this.vis.setPaint(hex); this.vis.setDriver(4); this.scene.add(this.vis.root); const s = this.vis.size; this.blob.scale.set(s.W * 1.42, 1, s.L * 1.24); }
+  swap(id: string, hex: string) { if (this.vis) { this.scene.remove(this.vis.root); this.vis.dispose(); } this.vis = makeCar(id, true); this.vis.close?.(true); this.vis.setPaint(hex); this.vis.setDriver(-1); this.scene.add(this.vis.root); const s = this.vis.size; this.blob.scale.set(s.W * 1.42, 1, s.L * 1.24); }
   /** Front axle on the ground, which is where the models have their origin. */
   origin(car: Vehicle) { const R = car.R, h = car.spec.cgHeight, a = car.spec.cgToFront; return { x: car.pos[0] - R[3] * h + R[6] * a, y: car.pos[1] - R[4] * h + R[7] * a, z: car.pos[2] - R[5] * h + R[8] * a, yaw: Math.atan2(R[6], R[8]) }; }
   sync(car: Vehicle, ox: number, oz: number, spin: number[], brake: boolean) {

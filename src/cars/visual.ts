@@ -7,6 +7,7 @@ import { designOf } from './designs.ts';
 import { buildAtlas, buildGeometry, carMaterials, type Atlas, type CarGeo, type CarMats } from './build.ts';
 import { wheelGeometry, wheelMaterials } from './wheels.ts';
 import { driver, personMat } from './person.ts';
+import { seated } from './walker.ts';
 
 let blobMat: THREE.Material | null = null; const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 /** Soft occlusion under a car; unit size, scale it to fit. */
@@ -17,7 +18,7 @@ export function contactShadow() {
 /** Anything that can be drawn as a car. The origin is on the ground under the middle of the front axle. */
 export interface CarVisual {
   root: THREE.Group; id: string; eye: [number, number, number]; door: [number, number]; size: { L: number; W: number; H: number; fo: number; wb: number; R: number };
-  setPaint(hex: string): void; lamps(brake: number, head: number, left: number): void; setDriver(v: number | null): void; look(yaw: number): void; near(on: boolean): void; cockpit(on: boolean): void;
+  setPaint(hex: string): void; lamps(brake: number, head: number, left: number): void; setDriver(v: number | null): void; look(yaw: number): void; close?(on: boolean): void; near(on: boolean): void; cockpit(on: boolean): void;
   wheel(i: number, y: number, steer: number, spin: number): void; steering(a: number): void; dispose(): void;
 }
 let env: THREE.Texture | null = null; export const setCarEnv = (t: THREE.Texture) => { env = t; };
@@ -40,9 +41,13 @@ export class ProcCar implements CarVisual {
   }
   setPaint(hex: string) { this.m.paint.set(hex); }
   lamps(b: number, h: number, t: number) { this.m.lamps.set(b, h, t); } // t: + left, - right, 100 both
-  setDriver(v: number | null) { if (this.drv) this.root.remove(this.drv.group); this.drv = null; if (v !== null) { this.drv = driver(v); this.drv.group.position.set(...this.seat); this.root.add(this.drv.group); this.applyDriver(); } }
-  private applyDriver() { if (this.drv) this.drv.group.visible = this.isNear && !this.hideDriver; }
-  look(yaw: number) { if (this.drv) this.drv.head.rotation.y = Math.max(-1.2, Math.min(1.2, yaw)); }
+  /** A simple figure from a distance; the real person once you're close enough to see in. v < 0 is the player. */
+  setDriver(v: number | null) { for (const d of [this.drv, this.real]) if (d) this.root.remove(d.group); this.drv = this.real = null; this.who = v; if (v !== null) { this.drv = driver(Math.abs(v)); this.drv.group.position.set(...this.seat); this.root.add(this.drv.group); this.applyDriver(); } }
+  private real: ReturnType<typeof seated> = null; private who: number | null = null; private isClose = false;
+  private applyDriver() { const on = this.isNear && !this.hideDriver; if (on && this.isClose && !this.real && this.who !== null) { this.real = seated(this.who); if (this.real) { this.real.group.position.set(this.seat[0], this.seat[1] + 0.02, this.seat[2] - 0.1); this.root.add(this.real.group); } } if (this.real) this.real.group.visible = on && this.isClose; if (this.drv) this.drv.group.visible = on && !(this.isClose && this.real); }
+  /** Swap in the detailed driver. */
+  close(on: boolean) { if (on !== this.isClose) { this.isClose = on; this.applyDriver(); } }
+  look(yaw: number) { yaw = Math.max(-1.2, Math.min(1.2, yaw)); if (this.drv) this.drv.head.rotation.y = yaw; if (this.real) this.real.head.rotation.y = yaw; }
   near(on: boolean) { if (on === this.isNear) return; this.isNear = on; this.cabin.visible = on; this.far.visible = !on; for (const h of this.hubs) h.visible = on; this.rim.visible = on; this.applyDriver(); }
   cockpit(on: boolean) { this.hideDriver = on; this.applyDriver(); this.glass.visible = !on; }
   wheel(i: number, y: number, st: number, spin: number) { const h = this.hubs[i]; h.position.y = y; h.rotation.y = st + (i % 2 ? Math.PI : 0); h.rotation.x = i % 2 ? -spin : spin; }

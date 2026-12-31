@@ -1,0 +1,7 @@
+<!doctype html><title>Cast</title><body style="margin:0"><canvas id="c"></canvas><script type="module">
+// Dev page: every person, walking, running and in each pose. Open /tools/cast.html on the dev server.
+import * as T from 'three'; import { loadPeople, Walker } from '/src/cars/walker.ts';
+const r = new T.WebGLRenderer({ canvas: c, antialias: true }); r.setSize(innerWidth, innerHeight); r.setClearColor(0x9aa7b5); const s = new T.Scene(), cam = new T.PerspectiveCamera(20, innerWidth / innerHeight, 0.1, 100); cam.position.set(0, 1.7, 15.5); cam.lookAt(0, 0.55, 0); s.add(new T.HemisphereLight(0xffffff, 0x8a7358, 2)); const d = new T.DirectionalLight(0xffeedd, 3); d.position.set(-3, 5, 6); s.add(d); const g = new T.GridHelper(20, 20); s.add(g);
+await loadPeople(); const A = [['none', 0], ['none', 1.4], ['none', 1.4], ['none', 4.9], ['none', 4.9], ['phone', 0], ['talk', 0], ['arms', 0], ['work', 0], ['angry', 0], ['pump', 0], ['down', 0]];
+A.forEach(([a, v], i) => { const w = new Walker(i - 1); w.act = a; for (let k = 0; k < 90 + i * 9; k++) w.pose(1 / 60, v); w.root.position.set((i % 12 - 5.5) * 0.8, 0, 0); w.root.rotation.y = v ? 1.2 : a === 'work' ? 0.9 : 0.25; s.add(w.root); }); r.render(s, cam); document.title = 'ok';
+</script>
