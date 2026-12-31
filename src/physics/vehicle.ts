@@ -61,11 +61,11 @@ export class Vehicle {
       if (first) w.q = w.qs;
     }
     this.gear = Math.min(this.gear, spec.gears.length);
-    const h = spec.cgHeight, zf = 2.38 + (spec.cgToFront - 1.486), zr = -(1.98 - (spec.cgToFront - 1.486));
+    const h = spec.cgHeight, B = spec.body, zf = spec.cgToFront + B.front, zr = -spec.cgToRear - B.rear, w2 = B.width / 2 - 0.03, H = B.height;
     this.corners = [];
-    for (const x of [-1.05, 1.05]) for (const z of [zf - 0.1, zr + 0.1]) this.corners.push([x, 0.13 - h, z], [x * 0.95, 0.75 - h, z]);
-    for (const x of [-0.6, 0.6]) for (const z of [0.5, -0.9]) this.corners.push([x, 1.12 - h, z]);
-    for (const x of [-1.0, 1.0]) this.corners.push([x, 0.12 - h, 0]);
+    for (const x of [-w2, w2]) for (const z of [zf - 0.1, zr + 0.1]) this.corners.push([x, B.clear + 0.01 - h, z], [x * 0.95, H * 0.62 - h, z]);
+    for (const x of [-0.6, 0.6]) for (const z of [0.4, -0.9]) this.corners.push([x, H - 0.02 - h, z]);
+    for (const x of [-w2, w2]) this.corners.push([x, B.clear - h, 0]);
   }
 
   get speed() { return this.vel[0] * this.R[6] + this.vel[1] * this.R[7] + this.vel[2] * this.R[8]; }
@@ -85,7 +85,7 @@ export class Vehicle {
     this.w = [0, 0, 0]; this.steer = 0; this.ax = this.ay = this.az = 0;
     for (const w of this.wheels) { w.q = w.qs; w.qd = 0; w.omega = speed / this.spec.wheelRadius; w.sx = w.sy = 0; w.brakeMod = 1; w.escBrake = 0; }
     this.gear = 1; this.shiftT = 0; this.boost = 0; this.tcTrim = 1;
-    while (speed > 0 && this.gear < this.spec.gears.length && this.rpmAt(this.gear, speed) > 4200) this.gear++;
+    while (speed > 0 && this.gear < this.spec.gears.length && this.rpmAt(this.gear, speed) > this.spec.redline * 0.6) this.gear++;
     this.engineW = Math.max(this.spec.idleRpm, this.rpmAt(this.gear, speed)) / RPM; this.tick = 0;
   }
 
@@ -111,6 +111,13 @@ export class Vehicle {
     if (rpm <= c[0][0]) return c[0][1];
     for (let i = 1; i < c.length; i++) if (rpm < c[i][0]) { const t = (rpm - c[i - 1][0]) / (c[i][0] - c[i - 1][0]); return c[i - 1][1] + t * (c[i][1] - c[i - 1][1]); }
     return c[c.length - 1][1];
+  }
+
+  /** Apply an impulse (N s, world axes) at a world point, e.g. from a collision. */
+  impulse(px: number, py: number, pz: number, jx: number, jy: number, jz: number) {
+    const R = this.R, m = this.spec.mass, I = this.spec.inertia, rx = px - this.pos[0], ry = py - this.pos[1], rz = pz - this.pos[2];
+    this.vel[0] += jx / m; this.vel[1] += jy / m; this.vel[2] += jz / m; const tx = ry * jz - rz * jy, ty = rz * jx - rx * jz, tz = rx * jy - ry * jx;
+    this.w[0] += (tx * R[0] + ty * R[1] + tz * R[2]) / I[0]; this.w[1] += (tx * R[3] + ty * R[4] + tz * R[5]) / I[1]; this.w[2] += (tx * R[6] + ty * R[7] + tz * R[8]) / I[2];
   }
 
   step(inp: Input) {
@@ -288,9 +295,9 @@ export class Vehicle {
     // engine
     const drag = 22 + 0.0062 * rpm + 28 * Math.min(1, rpm / 2500);
     const pull = this.torqueAt(rpm) * (1 + s.boost * this.boost) * s.efficiency;
-    let want = inp.throttle; this.tcActive = false;
+    let want = inp.throttle; if (s.governor > 0) want *= clamp((s.governor - fwd) * 0.7, 0, 1); this.tcActive = false;
     const slipping = this.engineW * RPM > inRpm + 150; // clutch still slipping: let revs hold near 3500 for the launch
-    const most = slipping && rpm < 3500 ? 1 : (tqLimit + drag) / (pull + drag);
+    const most = slipping && rpm < s.redline * 0.53 ? 1 : (tqLimit + drag) / (pull + drag);
     if (want > most) { want = most; this.tcActive = spd > 1; }
     if (shifting) want = 0;
     this.throttleAct += (want - this.throttleAct) * dt / (shifting ? 0.012 : 0.045);
@@ -305,7 +312,7 @@ export class Vehicle {
     const Te = th * pull - (1 - th) * drag;
 
     // clutch: slips to pull away, locked once moving, opens during shifts and before a stall
-    const launch = clamp((rpm - s.idleRpm - 250) / 2400, 0, 1) * clamp(inp.throttle * 4, 0, 1);
+    const launch = clamp((rpm - s.idleRpm - 250) / (s.redline * 0.36), 0, 1) * clamp(inp.throttle * 4, 0, 1);
     let eng = Math.max(launch * 0.75, clamp((inRpm - s.idleRpm * 0.95) / 350, 0, 1));
     if (shifting || this.gear === 0 || inp.handbrake > 0.5) eng = 0;
     else if (this.sinceShift < 0.2) eng *= clamp((this.sinceShift - s.shiftTime) / 0.08, 0.35, 1);
@@ -367,7 +374,7 @@ export class Vehicle {
   private autoShift(th: number, fwd: number, inRpm: number) {
     const s = this.spec, n = s.gears.length, g = this.gear;
     const eff = Math.pow(th, 1.3), road = this.rpmAt(g, fwd);
-    const up = 2100 + (s.redline - 150 - 2100) * eff, down = 1150 + 2900 * eff;
+    const up = 2100 + (s.redline - 150 - 2100) * eff, down = 1150 + (s.redline * 0.61 - 1150) * eff;
     this.overRev = this.rpm > s.redline - 120 ? this.overRev + DT : 0;
     if (this.sinceShift < 0.35) return;
     if (g < n && ((inRpm > up && road > up * 0.8) || this.overRev > 0.25 && road > 2500)) { if (this.rpmAt(g + 1, fwd) > 1050 && Math.abs(this.beta) < 0.25) this.startShift(g + 1); return; }

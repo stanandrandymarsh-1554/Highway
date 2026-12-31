@@ -24,6 +24,16 @@ export function noise(x: number, z: number) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
+// ---- roadside stops: a paved lot on the right with ramps in and out, every mile or so
+export interface Stop { k: number; z: number; gas: boolean }
+export const LOT = { depth: 45, half: 58, ramp: 42 };
+export function stopAt(k: number): Stop { return { k, z: 720 + k * 1750 + (k ? (hash(k, 77) - 0.5) * 600 : 0), gas: k === 0 || hash(k, 5) < 0.62 }; }
+export function nearestStop(z: number): Stop { const k = Math.round((z - 720) / 1750), a = stopAt(k); for (const j of [k - 1, k + 1]) { const b = stopAt(j); if (Math.abs(b.z - z) < Math.abs(a.z - z)) return b; } return a; }
+/** How far the paving reaches past the shoulder, dz metres from the middle of a stop. */
+export function lotEdge(dz: number) { const a = Math.abs(dz); return a < LOT.half ? LOT.depth : LOT.depth * (1 - smooth(0, 1, (a - LOT.half) / LOT.ramp)); }
+function lotBlend(d: number, ad: number, z: number) { if (d > -OUTER || ad > OUTER + LOT.depth + 34) return 0; const dz = Math.abs(z - nearestStop(z).z); if (dz > LOT.half + LOT.ramp + 50) return 0; return (1 - smooth(LOT.half + LOT.ramp, LOT.half + LOT.ramp + 50, dz)) * (1 - smooth(LOT.depth + 14, LOT.depth + 34, ad - OUTER)); }
+export const lotAt = (x: number, z: number) => { const sl = slopeX(z), d = (x - centerX(z)) / Math.sqrt(1 + sl * sl); return d < -OUTER && -d - OUTER < lotEdge(z - nearestStop(z).z); };
+
 /** Desert relief away from the road: washes and dunes, rising to buttes far out. */
 export function relief(x: number, z: number, ad: number) {
   const k = smooth(OUTER + 3, 130, ad); if (k <= 0) return 0;
@@ -44,6 +54,7 @@ export function height(x: number, z: number) {
   if (ad < INNER) { const t = 1 - ad / INNER; h -= 0.75 * t * t * (3 - 2 * t); }         // median ditch
   else if (ad < OUTER) h -= (ad - INNER) * 0.015;                                       // drainage crossfall
   else h -= (OUTER - INNER) * 0.015 + 0.65 * smooth(OUTER + 0.6, OUTER + 7, ad) * (1 - 0.6 * smooth(20, 60, ad - OUTER)); // embankment
+  const lot = lotBlend(d, ad, z); if (lot > 0) { const f = centerY(z) - bank * Math.sign(d) * 34 - (OUTER - INNER) * 0.015 - (ad - OUTER) * 0.006 + (bank * Math.sign(d)) * (34 - flat); return (h + relief(x, z, ad) * (lot < 1 ? 1 : 0)) * (1 - lot) + f * lot; }
   return h + relief(x, z, ad);
 }
 
@@ -52,7 +63,8 @@ export const roadGround: Ground = {
     const e = 0.25, h = height(x, z), hx = (height(x + e, z) - h) / e, hz = (height(x, z + e) - h) / e, il = 1 / Math.sqrt(1 + hx * hx + hz * hz);
     o.h = h; o.nx = -hx * il; o.ny = il; o.nz = -hz * il;
     const sl = slopeX(z), ad = Math.abs((x - centerX(z)) / Math.sqrt(1 + sl * sl));
-    if (ad > INNER && ad < OUTER) {
+    if (x < centerX(z) && ad >= OUTER && ad - OUTER < lotEdge(z - nearestStop(z).z)) { o.kind = 0; o.mu = 0.97; o.loose = 0; o.drag = 0; o.rough = 1.4; }
+    else if (ad > INNER && ad < OUTER) {
       const shoulder = ad < LANE0 || ad > LANE_END, rumble = ad > LANE_END + 0.25 && ad < LANE_END + 0.65 || ad < LANE0 - 0.25 && ad > LANE0 - 0.65;
       o.kind = rumble ? 1 : 0; o.mu = shoulder ? 0.96 : 1; o.loose = 0; o.drag = 0; o.rough = shoulder ? 1.6 : 1;
     } else { // gravel verge, then sand

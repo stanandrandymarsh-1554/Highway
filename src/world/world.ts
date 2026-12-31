@@ -12,30 +12,30 @@ const NC = COLS.length;
 interface Chunk { ci: number; x0: number; mesh: THREE.Mesh; props: PropSet }
 
 export const SUN = new THREE.Vector3(-0.62, 0.42, 0.5).normalize();
-const HAZE = new THREE.Color(0.50, 0.53, 0.56);
+const HAZE = new THREE.Color(0.47, 0.53, 0.62);
 
 export class World {
   scene: THREE.Scene; ox = 0; oz = 0; sun: THREE.DirectionalLight; props = new Props(); mountains: THREE.Mesh;
-  private chunks = new Map<number, Chunk>(); private mat: THREE.Material; private index: THREE.BufferAttribute; private free: THREE.BufferGeometry[] = [];
+  private chunks = new Map<number, Chunk>(); noise = makeNoiseTexture(); private mat: THREE.Material; private index: THREE.BufferAttribute; private free: THREE.BufferGeometry[] = [];
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
-    this.scene = scene; this.mat = makeGroundMaterial(makeNoiseTexture());
+    this.scene = scene; this.mat = makeGroundMaterial(this.noise);
     const idx: number[] = []; for (let r = 0; r < ROWS; r++) for (let c = 0; c < NC - 1; c++) { const a = r * NC + c, b = a + 1, d = a + NC, e = d + 1; idx.push(a, d, b, b, d, e); }
     this.index = new THREE.BufferAttribute(new Uint16Array(idx), 1);
-    scene.fog = new THREE.FogExp2(HAZE, 0.00019);
-    this.sun = new THREE.DirectionalLight(0xffe6c4, 4.6); this.sun.castShadow = true;
-    const sc = this.sun.shadow; sc.mapSize.set(2048, 2048); sc.camera.left = sc.camera.bottom = -11; sc.camera.right = sc.camera.top = 11; sc.camera.near = 1; sc.camera.far = 90; sc.bias = -0.0003; sc.normalBias = 0.025; sc.radius = 3;
+    scene.fog = new THREE.FogExp2(HAZE, 0.000105);
+    this.sun = new THREE.DirectionalLight(0xffdcae, 5); this.sun.castShadow = true;
+    const sc = this.sun.shadow; sc.mapSize.set(2048, 2048); sc.camera.left = sc.camera.bottom = -14; sc.camera.right = sc.camera.top = 14; sc.camera.near = 1; sc.camera.far = 90; sc.bias = -0.0003; sc.normalBias = 0.025; sc.radius = 3;
     scene.add(this.sun, this.sun.target, this.props.group);
     this.bakeSky(renderer); this.mountains = this.makeMountains(); scene.add(this.mountains);
   }
 
   private bakeSky(renderer: THREE.WebGLRenderer) {
     const sky = new Sky(); sky.scale.setScalar(1000); const u = sky.material.uniforms;
-    u.rayleigh.value = 1.7; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.78; u.sunPosition.value.copy(SUN);
+    u.rayleigh.value = 1.25; u.mieCoefficient.value = 0.0025; u.mieDirectionalG.value = 0.78; u.sunPosition.value.copy(SUN);
     u.cloudCoverage.value = 0.3; u.cloudDensity.value = 0.42; u.cloudElevation.value = 0.55; u.time.value = 900;
     const s = new THREE.Scene(); s.add(sky);
     // what the car's paint reflects below the horizon: sunlit sand with a dark road through it
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(480, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.40, 0.30, 0.205) })); disc.rotation.x = -Math.PI / 2; disc.position.y = -3;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(480, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.44, 0.25, 0.13) })); disc.rotation.x = -Math.PI / 2; disc.position.y = -3;
     const road = new THREE.Mesh(new THREE.PlaneGeometry(26, 900), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.15, 0.142, 0.135) })); road.rotation.x = -Math.PI / 2; road.position.y = -2.9;
     s.add(disc, road);
     const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
@@ -49,7 +49,7 @@ export class World {
   private makeMountains() {
     const N = 720, pos: number[] = [], colr: number[] = [], ix: number[] = [], sunXZ = new THREE.Vector2(SUN.x, SUN.z).normalize();
     const ridge = (a: number, s: number, o: number) => { let v = 0, am = 0.5, f = s; for (let i = 0; i < 5; i++) { v += am * (1 - Math.abs(2 * noise(Math.cos(a) * f + o + 50, Math.sin(a) * f + 50) - 1)); f *= 2.05; am *= 0.5; } return v; };
-    const layers = [{ r: 15500, h: 1050, s: 4.5, o: 3, haze: 0.74 }, { r: 12500, h: 640, s: 6.5, o: 17, haze: 0.55 }, { r: 9800, h: 330, s: 8.5, o: 41, haze: 0.38 }];
+    const layers = [{ r: 15500, h: 1050, s: 4.5, o: 3, haze: 0.6 }, { r: 12500, h: 640, s: 6.5, o: 17, haze: 0.38 }, { r: 9800, h: 330, s: 8.5, o: 41, haze: 0.2 }];
     for (const L of layers) {
       const base = pos.length / 3, ROW = 7;
       for (let i = 0; i <= N; i++) { const a = i / N * Math.PI * 2, e = ridge(a, L.s, L.o), pk = Math.max(0, e - 0.42) * 2.2;
@@ -58,7 +58,7 @@ export class World {
           const da = 0.012, sl = (ridge(a + da, L.s, L.o) - ridge(a - da, L.s, L.o)) / (2 * da), facing = -(Math.cos(a) * sunXZ.x + Math.sin(a) * sunXZ.y);
           let li = 0.5 + 0.28 * facing + 0.13 * Math.max(-1.4, Math.min(1.4, sl * 0.5 * (-Math.sin(a) * -sunXZ.x + Math.cos(a) * -sunXZ.y))) + (noise(i * 0.55, j * 1.3 + L.o) - 0.5) * 0.42; li = Math.max(0.12, li);
           const hz = L.haze + (1 - L.haze) * 0.5 * (1 - t);
-          colr.push(0.62 * li * (1 - hz) + HAZE.r * hz * 0.97, 0.33 * li * (1 - hz) + HAZE.g * hz * 0.97, 0.25 * li * (1 - hz) + HAZE.b * hz * 1.0); } }
+          colr.push(0.72 * li * (1 - hz) + HAZE.r * hz * 0.97, 0.31 * li * (1 - hz) + HAZE.g * hz * 0.97, 0.19 * li * (1 - hz) + HAZE.b * hz * 1.0); } }
       for (let i = 0; i < N; i++) for (let j = 0; j < ROW; j++) { const a = base + i * (ROW + 1) + j, b = a + ROW + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(ix);
@@ -101,7 +101,7 @@ export class World {
   }
 
   aimSun(x: number, y: number, z: number) { // snap to texels so the shadow doesn't crawl
-    const t = 22 / 2048 * 8, sx = Math.round((x - this.ox) / t) * t, sy = Math.round(y / t) * t, sz = Math.round((z - this.oz) / t) * t;
+    const t = 28 / 2048 * 8, sx = Math.round((x - this.ox) / t) * t, sy = Math.round(y / t) * t, sz = Math.round((z - this.oz) / t) * t;
     this.sun.target.position.set(sx, sy, sz); this.sun.position.set(sx + SUN.x * 45, sy + SUN.y * 45, sz + SUN.z * 45);
   }
 }

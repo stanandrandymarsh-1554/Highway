@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { centerX, headingAt, height, noise, INNER, OUTER } from './road.ts';
+import { centerX, headingAt, height, noise, nearestStop, INNER, OUTER, LOT } from './road.ts';
 import { mulberry } from './ground-material.ts';
 
 const col = (g: THREE.BufferGeometry, r: number, gg: number, b: number, fn?: (x: number, y: number, z: number) => number) => {
@@ -60,7 +60,7 @@ function signTexture(kind: number) {
   g.fillStyle = kind === 0 ? '#e9e7df' : '#0d5a3a'; g.fillRect(0, 0, W, H); g.strokeStyle = kind === 0 ? '#1b1b1b' : '#e9e7df'; g.lineWidth = 6; g.beginPath(); g.roundRect(9, 9, W - 18, H - 18, 14); g.stroke();
   g.fillStyle = g.strokeStyle; g.textAlign = 'center';
   if (kind === 0) { g.font = '700 50px Arial, sans-serif'; g.fillText('SPEED', W / 2, 74); g.fillText('LIMIT', W / 2, 124); g.font = '700 150px Arial, sans-serif'; g.fillText('75', W / 2, 270); }
-  else { g.font = '700 34px Arial, sans-serif'; g.fillText('NEXT SERVICES', W / 2, 56); g.fillText('84 MILES', W / 2, 100); }
+  else { g.font = '700 34px Arial, sans-serif'; g.fillText('GAS  ·  FOOD', W / 2, 56); g.fillText('NEXT RIGHT', W / 2, 100); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 
@@ -88,16 +88,17 @@ export class Props {
   static scatter(ci: number, x0: number): PropSet {
     const r = mulberry(ci * 7919 + 13), z0 = ci * CHUNK, out: PropSet = {}, q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
     const put = (k: string, d: number, z: number, scale: number, rot = r() * 6.28, tilt = 0, sink = 0) => {
-      const wz = z0 + z, x = centerX(wz) + d / Math.cos(headingAt(wz)); e.set((r() - 0.5) * tilt, rot, (r() - 0.5) * tilt); q.setFromEuler(e); s.set(scale * (0.9 + r() * 0.2), scale, scale * (0.9 + r() * 0.2)); p.set(x - x0, height(x, wz) - sink, z);
+      const wz = z0 + z; if (d < -OUTER && d > -(OUTER + LOT.depth + 16) && Math.abs(wz - nearestStop(wz).z) < LOT.half + LOT.ramp + 6) return; const x = centerX(wz) + d / Math.cos(headingAt(wz)); e.set((r() - 0.5) * tilt, rot, (r() - 0.5) * tilt); q.setFromEuler(e); s.set(scale * (0.9 + r() * 0.2), scale, scale * (0.9 + r() * 0.2)); p.set(x - x0, height(x, wz) - sink, z);
       (out[k] ||= []).push(new THREE.Matrix4().compose(p, q, s)); };
     const side = () => (r() < 0.5 ? -1 : 1), far = (a: number, b: number) => a + (b - a) * Math.pow(r(), 1.7);
     for (let i = 0; i < 300; i++) { const d = side() * far(OUTER + 3.5, 330), z = r() * CHUNK; if (noise((z0 + z) / 45, d / 45) < 0.36) continue; put(r() < 0.6 ? 'bushA' : 'bushB', d, z, 0.45 + r() * r() * 1.25, undefined, 0.15, 0.04); }
     for (let i = 0; i < 9; i++) put(r() < 0.3 ? 'bushA' : 'bushB', (r() - 0.5) * (INNER - 2) * 2, r() * CHUNK, 0.3 + r() * 0.35, undefined, 0.2);
     for (let i = 0; i < 44; i++) put('rock', side() * far(OUTER + 6, 260), r() * CHUNK, 0.08 + r() ** 5 * 1.7, undefined, 0.6);
     for (let i = 0; i < 10; i++) if (r() < 0.75) put(r() < 0.5 ? 'cactusA' : 'cactusB', side() * far(OUTER + 14, 300), r() * CHUNK, 0.65 + r() * 0.5, undefined, 0.05);
-    for (let z = 0; z < CHUNK; z += 64) { put('pole', -(OUTER + 24), z, 1, headingAt(z0 + z)); put('post', -(OUTER + 0.9), z + 20, 1, headingAt(z0 + z)); put('post', OUTER + 0.9, z + 52, 1, headingAt(z0 + z)); }
+    for (let z = 0; z < CHUNK; z += 64) { put('pole', -(OUTER + 66), z, 1, headingAt(z0 + z)); put('post', -(OUTER + 0.9), z + 20, 1, headingAt(z0 + z)); put('post', OUTER + 0.9, z + 52, 1, headingAt(z0 + z)); }
     const m = ((ci % 9) + 9) % 9;
-    if (m === 2 || m === 6) { const k = m === 2 ? 'sign0' : 'sign1', h = headingAt(z0 + 100), d = -(OUTER + (k === 'sign0' ? 2 : 4)); put(k, d, 100, 1, h); for (const o of k === 'sign0' ? [0] : [-1.3, 1.3]) put('leg', d + o, 100.05, 1, h); }
+    const st = nearestStop(z0 + 550).z - 420 - z0; // exit sign before each stop
+    for (const [k, z] of [['sign0', m % 3 === 2 ? 100 : -1], ['sign1', st]] as const) if (z >= 0 && z < CHUNK) { const h = headingAt(z0 + z), d = -(OUTER + (k === 'sign0' ? 2 : 4)); put(k, d, z, 1, h); for (const o of k === 'sign0' ? [0] : [-1.3, 1.3]) put('leg', d + o, z + 0.05, 1, h); }
     return out;
   }
 
@@ -107,7 +108,7 @@ export class Props {
     for (const c of chunks) for (const k in c.props) { const I = this.meshes[k]; for (const src of c.props[k]) { if (I.count >= I.instanceMatrix.count) break; m.copy(src); m.elements[12] += c.x0 - ox; m.elements[14] += c.ci * CHUNK - oz; I.setMatrixAt(I.count++, m); } }
     for (const k in this.meshes) this.meshes[k].instanceMatrix.needsUpdate = true;
     // power lines sagging between poles
-    let n = 0; const P = this.wirePos, top = (z: number, off: number) => { const h = headingAt(z), d = -(OUTER + 24), cx = centerX(z) + d / Math.cos(h); return [cx + Math.cos(h) * off - ox, height(cx, z) + 10.2, z - Math.sin(h) * off - oz]; };
+    let n = 0; const P = this.wirePos, top = (z: number, off: number) => { const h = headingAt(z), d = -(OUTER + 66), cx = centerX(z) + d / Math.cos(h); return [cx + Math.cos(h) * off - ox, height(cx, z) + 10.2, z - Math.sin(h) * off - oz]; };
     for (const c of chunks) for (let z = c.ci * CHUNK; z < (c.ci + 1) * CHUNK; z += 64) for (const off of [-1.15, 0, 1.15]) { const a = top(z, off), b = top(z + 64, off); for (let i = 0; i < 8; i++) for (const t of [i / 8, (i + 1) / 8]) { if (n + 3 > P.length) break; P[n++] = a[0] + (b[0] - a[0]) * t; P[n++] = a[1] + (b[1] - a[1]) * t - 5.6 * t * (1 - t); P[n++] = a[2] + (b[2] - a[2]) * t; } }
     this.wires.geometry.setDrawRange(0, n / 3); this.wires.geometry.attributes.position.needsUpdate = true;
   }

@@ -48,15 +48,15 @@ export function makeGroundMaterial(noise: THREE.Texture) {
       float farF = smoothstep(4.0, 60.0, fz * 60.0);
       // ---- desert floor
       float big = texture2D(tN, uv / 512.0).r, mid = nA.a;
-      vec3 sand = mix(vec3(0.50, 0.305, 0.165), vec3(0.60, 0.42, 0.255), smoothstep(0.3, 0.7, big));
-      sand = mix(sand, vec3(0.42, 0.215, 0.11), smoothstep(0.5, 0.75, mid) * 0.65);
+      vec3 sand = mix(vec3(0.50, 0.235, 0.095), vec3(0.62, 0.36, 0.165), smoothstep(0.3, 0.7, big));
+      sand = mix(sand, vec3(0.38, 0.135, 0.055), smoothstep(0.5, 0.75, mid) * 0.65);
       sand *= 0.74 + 0.5 * nB.r;
       float peb = smoothstep(0.60, 0.78, nC.g) * (1.0 - farF);
       sand = mix(sand, mix(vec3(0.23, 0.17, 0.13), vec3(0.66, 0.56, 0.45), nD.g), peb * 0.55);
       sand *= 0.86 + 0.28 * nD.a;
       float slope = 1.0 - normalize(vWN).y;
       float strata = texture2D(tN, vec2(vRoad.w / 90.0 + nA.r * 0.12, 0.31)).a;
-      vec3 rock = mix(vec3(0.30, 0.16, 0.105), vec3(0.52, 0.33, 0.215), smoothstep(0.35, 0.65, strata)) * (0.75 + 0.5 * nB.a);
+      vec3 rock = mix(vec3(0.30, 0.105, 0.055), vec3(0.56, 0.27, 0.14), smoothstep(0.35, 0.65, strata)) * (0.75 + 0.5 * nB.a);
       sand = mix(sand, rock, smoothstep(0.045, 0.2, slope + (nA.r - 0.5) * 0.08));
       gRough = 0.96; gBump = (nC.ga - 0.5) * 0.35 + (nD.ga - 0.5) * 0.5;
       // gravel verge
@@ -92,7 +92,7 @@ export function makeGroundMaterial(noise: THREE.Texture) {
         gRough = mix(gRough, 0.6, max(white, yellow) * wear);
         // sand drifting in from the edges
         float drift = smoothstep(1.7, -0.1, min(ad - ${INNER.toFixed(2)}, ${OUTER.toFixed(2)} - ad)) * smoothstep(0.42, 0.62, nB.r * 0.6 + nA.a * 0.45);
-        asp = mix(asp, vec3(0.42, 0.31, 0.21), drift * 0.75);
+        asp = mix(asp, vec3(0.45, 0.26, 0.13), drift * 0.75);
         sand = mix(sand, asp, pave);
       }
       diffuseColor.rgb = sand;`)
