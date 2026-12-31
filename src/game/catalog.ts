@@ -1,0 +1,39 @@
+import type { Vehicle } from '../physics/vehicle.ts';
+import { designOf } from '../cars/designs.ts';
+
+// What every car is, what it's worth, how often you'll see one, and everything to do with money.
+
+export type Kind = 'Everyday' | 'Truck' | 'SUV' | 'Off-road' | 'Muscle' | 'Sport' | 'Track' | 'Luxury' | 'Supercar';
+export const KINDS: Kind[] = ['Everyday', 'Truck', 'SUV', 'Off-road', 'Muscle', 'Sport', 'Track', 'Luxury', 'Supercar'];
+/** worth in dollars; seen: relative number on the road; best: what it's good at. */
+export interface Info { kind: Kind; worth: number; seen: number; best: string }
+const i = (kind: Kind, worth: number, seen: number, best: string): Info => ({ kind, worth, seen, best });
+export const INFO: Record<string, Info> = {
+  hatch: i('Everyday', 3000, 9, 'Light and cheap'), cruiser: i('Everyday', 5500, 7, 'Hard to stop'), sedan: i('Everyday', 14000, 18, 'Easy to drive'), van: i('Everyday', 18000, 9, 'Heavy and steady'),
+  pickup: i('Truck', 32000, 15, 'Pulls hard'),
+  suv: i('SUV', 28000, 13, 'Fair on sand'), hauler: i('SUV', 56000, 8, 'Biggest thing out here'), vulcan: i('SUV', 105000, 3.5, 'Quick for its size'), monarch: i('SUV', 115000, 3.5, 'Quiet, fair on sand'),
+  badlands: i('Off-road', 41000, 7, 'Drives on sand like road'), dustdevil: i('Off-road', 76000, 4, 'Fast across the desert'), baron: i('Off-road', 135000, 2, 'Climbs anything in comfort'),
+  muscle: i('Muscle', 46000, 4, 'Loud and loose'), palomino: i('Muscle', 43000, 6, 'Fast in a straight line'),
+  lark: i('Sport', 25000, 6, 'Nimble'), coupe: i('Sport', 56000, 5, 'Sharp all-rounder'), gale: i('Sport', 98000, 2.4, 'All-wheel-drive launches'), flat6: i('Sport', 118000, 2.4, 'Balance and braking'),
+  dart: i('Track', 82000, 1.3, 'Barely weighs anything'), rs: i('Track', 235000, 0.7, 'Most downforce'),
+  regent: i('Luxury', 112000, 3.2, 'Smooth and quick'), sovereign: i('Luxury', 330000, 0.8, 'Floats along'),
+  concept: i('Supercar', 240000, 0, 'Mid-engine V8'), tempesta: i('Supercar', 255000, 0.6, 'All-wheel-drive V10'), scarlatta: i('Supercar', 280000, 0.6, 'Fierce turbo V8'), hyper: i('Supercar', 1400000, 0.12, 'Fastest thing here'),
+};
+const tot = (p: number) => Object.values(INFO).reduce((n, q) => n + q.seen ** p, 0);
+/** A car at random, common ones most often. rare: a parked surprise, with the odds evened out. */
+export function randomCar(rare = false) { const p = rare ? 0.3 : 1; let r = Math.random() * tot(p); for (const [k, q] of Object.entries(INFO)) if (q.seen > 0 && (r -= q.seen ** p) <= 0) return k; return 'sedan'; }
+
+const tidy = (v: number) => { const s = v < 1000 ? 10 : v < 10000 ? 50 : v < 100000 ? 500 : 5000; return Math.round(v / s) * s; };
+/** What a stolen car fetches in good shape. Dear cars are harder to shift, so they pay a smaller share. */
+export const streetPrice = (id: string) => tidy(1.6 * INFO[id].worth ** 0.8);
+/** Making it legally yours. */
+export const registerFee = (id: string) => tidy(streetPrice(id) * 1.4);
+/** With papers it's worth more, but never more than stealing and registering cost you. */
+export const cleanPrice = (id: string) => tidy(streetPrice(id) * 1.6);
+export const money = (v: number) => (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
+
+/** How wrecked a car is, 0 to 1. */
+export function damageOf(c: Vehicle) { let d = Math.min(0.55, (c.shell?.absorbed ?? 0) / 260000) + (1 - c.power) * 0.25 + (c.leak > 0.05 ? 0.08 : 0) + (c.shell ? c.shell.off.size * 0.025 : 0); for (const w of c.wheels) d += w.gone ? 0.1 : w.flat ? 0.03 : Math.abs(w.toe) > 0.03 ? 0.03 : 0; return Math.min(0.9, d < 0.004 ? 0 : d); }
+export const offerFor = (id: string, clean: boolean, damage: number) => tidy((clean ? cleanPrice(id) : streetPrice(id)) * (1 - 0.9 * damage));
+export const repairBill = (id: string, damage: number) => (damage > 0 ? Math.max(20, tidy(streetPrice(id) * 0.35 * damage)) : 0);
+export const nameOf = (id: string) => designOf(id)?.name ?? 'Mirage Concept';

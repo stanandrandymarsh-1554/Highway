@@ -24,15 +24,20 @@ export function noise(x: number, z: number) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-// ---- roadside stops: a paved lot on the right with ramps in and out, every mile or so
-export interface Stop { k: number; z: number; gas: boolean }
+// ---- roadside stops: a paved lot on the right with ramps in and out, every mile or so. Between some of them, car buyers, on either side.
+/** side: -1 on the right of the player's carriageway, 1 across the median. */
+export interface Stop { k: number; z: number; gas: boolean; side: 1 | -1; shop?: boolean }
 export const LOT = { depth: 45, half: 58, ramp: 42 };
-export function stopAt(k: number): Stop { return { k, z: 720 + k * 1750 + (k ? (hash(k, 77) - 0.5) * 600 : 0), gas: k === 0 || hash(k, 5) < 0.62 }; }
+const memo = new Map<number, Stop>(), memoS = new Map<number, Stop | null>();
+export function stopAt(k: number): Stop { let s = memo.get(k); if (!s) memo.set(k, s = { k, side: -1, z: 720 + k * 1750 + (k ? (hash(k, 77) - 0.5) * 600 : 0), gas: k === 0 || hash(k, 5) < 0.62 }); return s; }
+/** The car buyer between stops k and k + 1, if there is one. The first is always there, on the right. */
+export function shopAt(k: number): Stop | null { let s = memoS.get(k); if (s === undefined) memoS.set(k, s = k === 0 || hash(k, 9) < 0.62 ? { k, gas: false, shop: true, side: k === 0 || hash(k, 13) < 0.58 ? -1 : 1, z: (stopAt(k).z + stopAt(k + 1).z) / 2 } : null); return s; }
 export function nearestStop(z: number): Stop { const k = Math.round((z - 720) / 1750), a = stopAt(k); for (const j of [k - 1, k + 1]) { const b = stopAt(j); if (Math.abs(b.z - z) < Math.abs(a.z - z)) return b; } return a; }
+/** Whatever paved lot is closest, stop or shop. */
+export function nearestLot(z: number): Stop { const a = nearestStop(z), b = shopAt(z < a.z ? a.k - 1 : a.k); return b && Math.abs(b.z - z) < Math.abs(a.z - z) ? b : a; }
 /** How far the paving reaches past the shoulder, dz metres from the middle of a stop. */
 export function lotEdge(dz: number) { const a = Math.abs(dz); return a < LOT.half ? LOT.depth : LOT.depth * (1 - smooth(0, 1, (a - LOT.half) / LOT.ramp)); }
-function lotBlend(d: number, ad: number, z: number) { if (d > -OUTER || ad > OUTER + LOT.depth + 34) return 0; const dz = Math.abs(z - nearestStop(z).z); if (dz > LOT.half + LOT.ramp + 50) return 0; return (1 - smooth(LOT.half + LOT.ramp, LOT.half + LOT.ramp + 50, dz)) * (1 - smooth(LOT.depth + 14, LOT.depth + 34, ad - OUTER)); }
-export const lotAt = (x: number, z: number) => { const sl = slopeX(z), d = (x - centerX(z)) / Math.sqrt(1 + sl * sl); return d < -OUTER && -d - OUTER < lotEdge(z - nearestStop(z).z); };
+function lotBlend(d: number, ad: number, z: number) { if (ad < OUTER || ad > OUTER + LOT.depth + 34) return 0; const L = nearestLot(z); if (d * L.side < 0) return 0; const dz = Math.abs(z - L.z); if (dz > LOT.half + LOT.ramp + 50) return 0; return (1 - smooth(LOT.half + LOT.ramp, LOT.half + LOT.ramp + 50, dz)) * (1 - smooth(LOT.depth + 14, LOT.depth + 34, ad - OUTER)); }
 
 const ridged = (x: number, z: number) => 1 - Math.abs(2 * noise(x, z) - 1);
 /** Desert relief away from the road: washes and dunes, then eroded, terraced hills whose flanks are cut by gullies. */
@@ -56,7 +61,7 @@ export function height(x: number, z: number) {
   if (ad < INNER) { const t = 1 - ad / INNER; h -= 0.75 * t * t * (3 - 2 * t); }         // median ditch
   else if (ad < OUTER) h -= (ad - INNER) * 0.015;                                       // drainage crossfall
   else h -= (OUTER - INNER) * 0.015 + 0.65 * smooth(OUTER + 0.6, OUTER + 7, ad) * (1 - 0.6 * smooth(20, 60, ad - OUTER)); // embankment
-  const lot = lotBlend(d, ad, z); if (lot > 0) { const s = nearestStop(z), e = ad - OUTER, dz = Math.abs(z - s.z - (s.gas ? 28.8 : 0)), lvl = smooth(16, 38.5, e) * (1 - smooth(17, 40, dz)), bz = bank * (1 - lvl) + Math.max(-0.045, Math.min(0.045, curvature(s.z + (s.gas ? 28.8 : 0)) * 60)) * lvl; // the building stands on level ground
+  const lot = lotBlend(d, ad, z); if (lot > 0) { const s = nearestLot(z), e = ad - OUTER, dz = Math.abs(z - s.z - (s.gas ? 28.8 : 0)), lvl = smooth(16, 38.5, e) * (1 - smooth(17, 40, dz)), bz = bank * (1 - lvl) + Math.max(-0.045, Math.min(0.045, curvature(s.z + (s.gas ? 28.8 : 0)) * 60)) * lvl; // the building stands on level ground
     const f = centerY(z) * (1 - lvl) + centerY(s.z + (s.gas ? 28.8 : 0)) * lvl - bz * Math.sign(d) * 34 - (OUTER - INNER) * 0.015 - Math.min(e, 38.5) * 0.006 + (bank * Math.sign(d)) * (34 - flat); return (h + relief(x, z, ad) * (lot < 1 ? 1 : 0)) * (1 - lot) + f * lot; }
   return h + relief(x, z, ad);
 }
@@ -66,7 +71,7 @@ export const roadGround: Ground = {
     const e = 0.25, h = height(x, z), hx = (height(x + e, z) - h) / e, hz = (height(x, z + e) - h) / e, il = 1 / Math.sqrt(1 + hx * hx + hz * hz);
     o.h = h; o.nx = -hx * il; o.ny = il; o.nz = -hz * il;
     const sl = slopeX(z), ad = Math.abs((x - centerX(z)) / Math.sqrt(1 + sl * sl));
-    if (x < centerX(z) && ad >= OUTER && ad - OUTER < lotEdge(z - nearestStop(z).z)) { o.kind = 0; o.mu = 0.97; o.loose = 0; o.drag = 0; o.rough = 1.4; }
+    let L: Stop; if (ad >= OUTER && ad < OUTER + LOT.depth && (L = nearestLot(z), (x - centerX(z)) * L.side > 0) && ad - OUTER < lotEdge(z - L.z)) { o.kind = 0; o.mu = 0.97; o.loose = 0; o.drag = 0; o.rough = 1.4; }
     else if (ad > INNER && ad < OUTER) {
       const shoulder = ad < LANE0 || ad > LANE_END, rumble = ad > LANE_END + 0.25 && ad < LANE_END + 0.65 || ad < LANE0 - 0.25 && ad > LANE0 - 0.65;
       o.kind = rumble ? 1 : 0; o.mu = shoulder ? 0.96 : 1; o.loose = 0; o.drag = 0; o.rough = shoulder ? 1.6 : 1;

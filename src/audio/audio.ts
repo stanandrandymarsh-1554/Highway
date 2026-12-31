@@ -24,6 +24,8 @@ export class Audio {
   private clickT = 0; click() { const t = this.ctx?.currentTime ?? 0; if (t - this.clickT < 0.07) return; this.clickT = t; this.blip(3400 + Math.random() * 600, 6, 0.035, 0.7); }
   door() { this.blip(150, 1, 0.16, 2.0); this.blip(1500, 1.5, 0.05, 0.5, 'bandpass', 0.01); }
   chime(slide: boolean, gain: number) { if (gain < 0.05) return; if (slide) this.blip(420, 0.6, 0.35, 0.5 * gain, 'bandpass', 0.05); this.blip(1320, 30, 0.35, 1.6 * gain, 'bandpass', 0.01); setTimeout(() => this.blip(1050, 30, 0.45, 1.6 * gain, 'bandpass', 0.01), 190); }
+  beep(go: boolean) { this.blip(go ? 1320 : 660, 45, go ? 0.6 : 0.2, 3.2, 'bandpass', 0.003); }
+  cash() { for (const [f, at] of [[2200, 0], [2900, 0.09], [3600, 0.17]] as const) this.blip(f, 40, 0.25, 1.8, 'bandpass', 0.003 + at); }
   thud() { this.blip(95, 1.2, 0.22, 2.4); this.blip(600, 0.6, 0.1, 0.5); }
   setMuted(m: boolean) { this.muted = m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.03); }
   update(car: Vehicle, inside: boolean, paused: boolean, nearest: number, dt: number, onFoot = false) {

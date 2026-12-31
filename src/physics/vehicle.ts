@@ -196,11 +196,11 @@ export class Vehicle {
         const lean = R[1] * 0.45; // body roll partly compensated by camber gain
         const cam = -lean + (f ? s.camberF : s.camberR) * (Math.PI / 180) * (wl.left ? 1 : -1);
         tireForce(T, N, f ? s.loadRefF : s.loadRefR, wl.sx + vsx * 0.05 * fade, wl.sy - vy * 0.05 * fade + cam * 0.09 * (1 - fade),
-          wl.slideSpeed, wl.temp, (wl.gone ? 0.35 : wl.flat ? 0.5 : 1) * g.mu * (g.loose > 0.3 && set.tires === 3 ? 1.35 : 1), g.loose, this.out);
+          wl.slideSpeed, wl.temp, (wl.gone ? 0.35 : wl.flat ? 0.5 : 1) * g.mu * (g.loose > 0.3 ? 1 + 0.35 * Math.max(set.tires === 3 ? 1 : 0, s.offroad) : 1), g.loose, this.out);
         wl.rho = this.out.rho; wl.fx = this.out.fx; wl.fy = this.out.fy;
         My += this.out.mz;
         if (f) steerTq += this.out.mz;
-        const plough = (g.drag + (wl.gone ? 0.35 : wl.flat ? 0.09 : 0)) * N * clamp(spd * 0.5, 0, 1) / Math.max(spd, 0.5); // soft ground
+        const plough = (g.drag * (1 - 0.45 * s.offroad) + (wl.gone ? 0.35 : wl.flat ? 0.09 : 0)) * N * clamp(spd * 0.5, 0, 1) / Math.max(spd, 0.5); // soft ground
         const lfx = wl.fx - plough * vx, lfy = wl.fy - plough * vy;
         bx += lfx * tx + lfy * sx; by += lfx * ty + lfy * sy; bz += lfx * tz + lfy * sz;
       } else { wl.fx = wl.fy = wl.rho = 0; wl.sx *= 0.98; wl.sy *= 0.98; }

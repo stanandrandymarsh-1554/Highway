@@ -7,8 +7,8 @@
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
-    "test": "node --experimental-strip-types --no-warnings tests/physics.test.ts && node --experimental-strip-types --no-warnings tests/crash.test.ts",
-    "bench": "node --experimental-strip-types --no-warnings tests/physics.test.ts --verbose"
+    "test": "node --experimental-strip-types --no-warnings tests/run.ts",
+    "bench": "node --experimental-strip-types --no-warnings tests/run.ts --verbose"
   },
   "dependencies": {
     "three": "^0.188.0"

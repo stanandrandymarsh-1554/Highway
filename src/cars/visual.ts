@@ -35,6 +35,8 @@ const panelled = new Map<string, { g: CarGeo; p: Panelled }>(), geos = new Map<s
 /** The cut-up body for a model, ready to be wrecked. */
 function panelsFor(id: string) { let k = panelled.get(id); if (!k) { const d = designOf(id)!, g = buildGeometry(d, 1.3); panelled.set(id, k = { g, p: panelsOf(d, g) }); } return k; }
 /** Do that work while loading, so the first crash doesn't stutter. */
+/** Send a car's artwork to the graphics card now, which also frees the canvases it was drawn on. */
+export function upload(r: THREE.WebGLRenderer, id: string) { const a = atlases.get(id); if (a) for (const t of [a.map, a.mask, a.lamp]) r.initTexture(t); }
 export function warmPanels(id: string) { const k = panelsFor(id), s = CARS[id], q = buildSpec(id, { ...STOCK }); if (!s) return; const root = new THREE.Group(), L = [k.p.geo, k.g.glass, k.g.cabin].map((g, i) => new THREE.Mesh(g, new THREE.MeshBasicMaterial({ name: i === 1 ? 'glass' : 'body' }))); root.add(...L); new Dents(root, L, new Shell(cageFor(id, shapeOf(id), q.mass, q.cgHeight, q.cgToFront)), q.cgHeight, q.cgToFront, k.p).dispose(); }
 
 export class ProcCar implements CarVisual {

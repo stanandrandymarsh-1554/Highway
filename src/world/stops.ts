@@ -14,13 +14,14 @@ export interface Seat extends Spot { taken: object | null }
 export interface Site { /** Shelves, counters and tables: in the way of people but behind walls for cars. */ inner: Box[]; seats: Seat[]; /** Building frame to world and back. */ at(x: number, z: number): { x: number; z: number }; local(x: number, z: number): [number, number]; yaw: number; half: number; shop: THREE.Object3D; near: boolean; open: number; want: boolean;  stop: Stop; group: THREE.Group; boxes: Box[]; stalls: Stall[]; pumps: Stall[]; door: { x: number; z: number }; populated: boolean }
 
 /** World position of a point e metres past the shoulder, dz metres along from the middle of the stop. */
-export function sitePoint(s: Stop, e: number, dz: number) { const z = s.z + dz, h = headingAt(z); return { x: centerX(z) - (OUTER + e) / Math.cos(h), z, h }; }
+export function sitePoint(s: { z: number; side?: number }, e: number, dz: number) { const z = s.z + dz, h = headingAt(z); return { x: centerX(z) + (s.side ?? -1) * (OUTER + e) / Math.cos(h), z, h }; }
 
-const colr = (g: THREE.BufferGeometry, c: number, x = 0, y = 0, z = 0) => { g.translate(x, y, z); const q = new THREE.Color(c), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) q.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; };
-const box = (w: number, h: number, l: number, c: number, x: number, y: number, z: number) => colr(new THREE.BoxGeometry(w, h, l), c, x, y + h / 2, z), cyl = (r: number, h: number, c: number, x: number, y: number, z: number) => colr(new THREE.CylinderGeometry(r, r, h, 12), c, x, y + h / 2, z);
+export const colr = (g: THREE.BufferGeometry, c: number, x = 0, y = 0, z = 0) => { g.translate(x, y, z); const q = new THREE.Color(c), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) q.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; };
+export const box = (w: number, h: number, l: number, c: number, x: number, y: number, z: number) => colr(new THREE.BoxGeometry(w, h, l), c, x, y + h / 2, z);
+export const cyl = (r: number, h: number, c: number, x: number, y: number, z: number) => colr(new THREE.CylinderGeometry(r, r, h, 12), c, x, y + h / 2, z);
 
-function board(w: number, h: number, draw: (g: CanvasRenderingContext2D, W: number, H: number) => void, emissive = 0.5) { const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * h / w); draw(c.getContext('2d')!, 512, c.height); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: emissive, roughness: 0.5 })); }
-const text = (g: CanvasRenderingContext2D, s: string, x: number, y: number, px: number, c: string, al: CanvasTextAlign = 'center') => { g.font = `800 ${px}px Arial, sans-serif`; g.fillStyle = c; g.textAlign = al; g.fillText(s, x, y); };
+export function board(w: number, h: number, draw: (g: CanvasRenderingContext2D, W: number, H: number) => void, emissive = 0.5) { const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * h / w); draw(c.getContext('2d')!, 512, c.height); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: emissive, roughness: 0.5 })); }
+export const text = (g: CanvasRenderingContext2D, s: string, x: number, y: number, px: number, c: string, al: CanvasTextAlign = 'center') => { g.font = `800 ${px}px Arial, sans-serif`; g.fillStyle = c; g.textAlign = al; g.fillText(s, x, y); };
 
 export class Stops {
   sites = new Map<number, Site>(); private scene: THREE.Scene; private lotMat: THREE.MeshStandardMaterial; private std = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }); private glassMat = new THREE.MeshStandardMaterial({ color: 0x2e444c, roughness: 0.06, metalness: 0.3, envMapIntensity: 1 }); private clearMat = new THREE.MeshStandardMaterial({ color: 0x9db8b8, transparent: true, opacity: 0.17, roughness: 0.03, depthWrite: false }); private proto: Record<string, THREE.Object3D> = {};
@@ -34,14 +35,14 @@ export class Stops {
         float arrow(vec2 q) { float shaft = box2(q + vec2(0.0, 0.55), vec2(0.09, 0.75)); float t = (0.95 - q.y) * 0.55, d = abs(q.x) - t * 0.8, f = max(fwidth(d), 1e-4); return max(shaft, clamp(0.5 - d / f, 0.0, 1.0) * step(0.15, q.y) * step(q.y, 0.95)); }`).replace('#include <color_fragment>', `
         float e = vL.x, dz = vL.y, gas = vL.z, fw = max(fwidth(e), fwidth(dz)), dist = length(vViewPosition); vec2 p = vec2(-e, dz), n; float rough;
         vec4 a = texture2D(tN, p / 40.0), b = texture2D(tN, p / 7.0), g = texture2D(tN, p / 2.3);
-        float s0 = gas > 0.5 ? 7.0 : -43.5, s1 = gas > 0.5 ? 50.5 : 43.5, inr = step(s0 - 0.1, dz) * step(dz, s1 + 0.1), bay = floor((dz - s0) / 2.9), bx = mod(dz - s0, 2.9) - 1.45;
+        float s0 = gas > 0.5 ? 7.0 : -43.5, s1 = gas > 0.5 ? 50.5 : 43.5; if (gas < -0.5) { s0 = 900.0; s1 = 901.0; } float inr = step(s0 - 0.1, dz) * step(dz, s1 + 0.1), bay = floor((dz - s0) / 2.9), bx = mod(dz - s0, 2.9) - 1.45;
         // where cars run, the surface is polished and darker
         float lane1 = exp(-pow((e - 27.0) / 3.4, 2.0)), track = clamp(lane1 * 0.7 + exp(-pow((abs(bx) - 0.75) / 0.25, 2.0)) * inr * step(33.6, e) * step(e, 39.0) * 0.6, 0.0, 1.0);
         vec3 c = asphalt(p, track, fw, n, rough); c *= 1.0 - 0.22 * track;
         // patched trenches
         { float q, m = patchAt(vec2(e - 12.5, dz - 14.0), vec2(0.75, 34.0), q); c = mix(c, c * 0.62, m); c = mix(c, vec3(0.013), q * 0.8); m = patchAt(vec2(e - 25.0, dz + 6.0), vec2(4.4, 2.6), q); c = mix(c, c * 1.35, m); c = mix(c, vec3(0.013), q * 0.8); m = patchAt(vec2(e - 29.5, dz - 31.0), vec2(1.9, 3.4), q); c = mix(c, c * 0.55, m); c = mix(c, vec3(0.013), q * 0.8); }
         // concrete slab under the pumps, jointed, stained where cars stand
-        { vec2 q = vec2(e - 19.0, dz + 28.0); float pad = gas * box2(q, vec2(8.6, 14.5)); vec3 con = vec3(0.43, 0.405, 0.36) * (0.72 + 0.5 * a.r) * (0.82 + 0.36 * b.a) * (0.93 + 0.14 * g.g); float slab = hash1(floor(vec2(q.x + 8.6, q.y + 14.5) / vec2(4.3, 4.143))); con *= 0.88 + 0.24 * slab; float jx = ln(mod(q.x + 8.6 + 2.15, 4.3) - 2.15, 0.03), jz = ln(mod(q.y + 14.5 + 2.07, 4.143) - 2.07, 0.03); con *= 1.0 - 0.7 * max(jx, jz);
+        { vec2 q = vec2(e - 19.0, dz + 28.0); float pad = max(gas, 0.0) * box2(q, vec2(8.6, 14.5)); vec3 con = vec3(0.43, 0.405, 0.36) * (0.72 + 0.5 * a.r) * (0.82 + 0.36 * b.a) * (0.93 + 0.14 * g.g); float slab = hash1(floor(vec2(q.x + 8.6, q.y + 14.5) / vec2(4.3, 4.143))); con *= 0.88 + 0.24 * slab; float jx = ln(mod(q.x + 8.6 + 2.15, 4.3) - 2.15, 0.03), jz = ln(mod(q.y + 14.5 + 2.07, 4.143) - 2.07, 0.03); con *= 1.0 - 0.7 * max(jx, jz);
           float lx = min(min(abs(q.x + 6.1), abs(q.x + 1.9)), min(abs(q.x - 1.9), abs(q.x - 6.1))); con *= 1.0 - 0.6 * smoothstep(1.3, 0.1, lx + (b.a - 0.5) * 1.5) * smoothstep(0.35, 0.65, a.a * 0.5 + b.r * 0.5); float cr = texture2D(tN, p / 21.0).b; con *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.03 + fw * 0.5, cr)) * smoothstep(0.5, 0.6, a.a) * (1.0 - smoothstep(0.03, 0.12, fw)); c = mix(c, con, pad); rough = mix(rough, 0.86, pad); n = mix(n, (vec2(b.g, g.a) - 0.5) * 0.12, pad); }
         // oil: a pool under each engine and stray drips
         { float rn = hash1(vec2(bay, gas + 3.0)); float r = length(vec2(bx - 0.3 * (rn - 0.5), (e - 37.0 - rn) * 0.8)) + (b.a - 0.5) * 0.7 + (g.a - 0.5) * 0.25; float oil = smoothstep(0.55, 0.12, r) * inr * step(33.0, e) * smoothstep(0.15, 0.6, rn); float drip = smoothstep(0.70, 0.76, texture2D(tN, p / 9.0 + 0.2).a) * smoothstep(0.55, 0.7, b.r) * 0.6; oil = max(oil * 0.85, drip); c *= 1.0 - 0.72 * oil; rough = mix(rough, 0.48, oil * 0.8); n *= 1.0 - 0.5 * oil; }
@@ -50,8 +51,8 @@ export class Stops {
         // paint, chipped
         float wear = smoothstep(0.30, 0.52, b.a * 0.5 + g.r * 0.3 + texture2D(tA, p / 0.8).b * 0.28 * (1.0 - smoothstep(0.01, 0.05, fw)) + 0.05);
         float m = ln(mod(dz - s0 + 1.45, 2.9) - 1.45, 0.1) * box2(vec2(e - 36.2, dz - (s0 + s1) * 0.5), vec2(2.7, (s1 - s0) * 0.5 + 0.1));
-        m = max(m, arrow(vec2(-(e - 24.6), mod(dz + 9.0, 30.0) - 15.0))); m = max(m, ln(e - 30.9, 0.1) * step(s0, dz) * step(dz, s1) * step(mod(dz, 3.0), 1.5) * 0.7);
-        float hatch = ln(mod(e + dz, 1.1) - 0.55, 0.14) * box2(vec2(e - 37.0, dz - s0 + 1.9), vec2(1.9, 1.7)) * gas; m *= 0.2 + 0.75 * wear; hatch *= 0.2 + 0.75 * wear;
+        if (gas > -0.5) m = max(m, arrow(vec2(-(e - 24.6), mod(dz + 9.0, 30.0) - 15.0))); m = max(m, ln(e - 30.9, 0.1) * step(s0, dz) * step(dz, s1) * step(mod(dz, 3.0), 1.5) * 0.7);
+        float hatch = ln(mod(e + dz, 1.1) - 0.55, 0.14) * box2(vec2(e - 37.0, dz - s0 + 1.9), vec2(1.9, 1.7)) * max(gas, 0.0); m *= 0.2 + 0.75 * wear; hatch *= 0.2 + 0.75 * wear;
         c = mix(c, vec3(0.64, 0.63, 0.59), m); c = mix(c, vec3(0.62, 0.40, 0.05), hatch); rough = mix(rough, 0.6, max(m, hatch)); n *= 1.0 - 0.5 * max(m, hatch);
         // pavement in front of the shop, with a painted kerb edge
         { float walk = smoothstep(39.18, 39.22, e) * step(s0 - 1.0, dz) * step(dz, s1 + 1.0); vec3 w = vec3(0.47, 0.44, 0.385) * (0.72 + 0.45 * a.r) * (0.84 + 0.32 * b.a) * (0.94 + 0.12 * g.g); w *= 1.0 - 0.55 * max(ln(mod(dz, 1.5) - 0.75, 0.02), ln(e - 40.9, 0.02)); w *= 1.0 - 0.5 * smoothstep(0.66, 0.74, texture2D(tN, p / 5.0).a) ; float kerb = ln(e - 39.3, 0.17); w = mix(w, vec3(0.60, 0.10, 0.06), kerb * wear * 0.8); c = mix(c, w, walk); c *= 1.0 - 0.6 * smoothstep(0.35, 0.0, abs(e - 39.12)) * step(e, 39.19) * inr; rough = mix(rough, 0.85, walk); n = mix(n, (vec2(b.g, g.a) - 0.5) * 0.12, walk); }
@@ -83,14 +84,17 @@ export class Stops {
     { const o = new THREE.Group(); o.add(mesh([cyl(0.09, 8.5, 0x5a5c5b, 0, -0.5, 0), box(1.9, 0.12, 0.3, 0x5a5c5b, 0, 7.95, 0), box(0.6, 0.1, 0.36, 0xfff8e8, 0.8, 7.88, 0), box(0.6, 0.1, 0.36, 0xfff8e8, -0.8, 7.88, 0), cyl(0.28, 0.8, 0xa9a598, 0, -0.1, 0)])); this.proto.lamp = o; }
   }
 
-  private make(k: number): Site {
-    const stop = stopAt(k), s: Site = { stop, group: new THREE.Group(), boxes: [], stalls: [], pumps: [], door: { x: 0, z: 0 }, populated: false, inner: [], seats: [], at: () => ({ x: 0, z: 0 }), local: () => [0, 0], yaw: 0, half: (stop.gas ? FRONT.gas.W : FRONT.diner.W) / 2, shop: this.scene, near: false, open: 0, want: false }, gas = stop.gas;
-    // paving, one strip following the road
-    const p: number[] = [], l: number[] = [], ix: number[] = [], len = LOT.half + LOT.ramp, N = 80, C = 12, o = sitePoint(stop, 0, 0);
-    for (let i = 0; i <= N; i++) { const dz = -len + 2 * len * i / N, ed = lotEdge(dz); for (let j = 0; j <= C; j++) { const e = -0.12 + (ed + 0.12) * j / C, q = sitePoint(stop, e, dz); p.push(q.x - o.x, height(q.x, q.z) + 0.025, q.z - o.z); l.push(e, dz, gas ? 1 : 0, Math.min(ed - e, len - Math.abs(dz))); } }
+  /** The tarmac of a lot, one strip following the road, relative to its middle at the shoulder. */
+  pave(stop: Stop) {
+    const p: number[] = [], l: number[] = [], ix: number[] = [], len = LOT.half + LOT.ramp, N = 80, C = 12, o = sitePoint(stop, 0, 0), kind = stop.shop ? -1 : stop.gas ? 1 : 0;
+    for (let i = 0; i <= N; i++) { const dz = -len + 2 * len * i / N, ed = lotEdge(dz); for (let j = 0; j <= C; j++) { const e = -0.12 + (ed + 0.12) * j / C, q = sitePoint(stop, e, dz); p.push(q.x - o.x, height(q.x, q.z) + 0.025, q.z - o.z); l.push(e, dz, kind, Math.min(ed - e, len - Math.abs(dz))); } }
     for (let i = 0; i < N; i++) for (let j = 0; j < C; j++) { const a = i * (C + 1) + j, b = a + C + 1; ix.push(a, a + 1, b, b, a + 1, b + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('aLot', new THREE.Float32BufferAttribute(l, 4)); g.setIndex(ix); g.computeVertexNormals(); if (g.attributes.normal.getY(20) < 0) { for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; g.setIndex(ix); g.computeVertexNormals(); }
-    const lot = new THREE.Mesh(g, this.lotMat); lot.receiveShadow = true; s.group.add(lot);
+    const lot = new THREE.Mesh(g, this.lotMat); lot.receiveShadow = true; return lot; }
+
+  private make(k: number): Site {
+    const stop = stopAt(k), s: Site = { stop, group: new THREE.Group(), boxes: [], stalls: [], pumps: [], door: { x: 0, z: 0 }, populated: false, inner: [], seats: [], at: () => ({ x: 0, z: 0 }), local: () => [0, 0], yaw: 0, half: (stop.gas ? FRONT.gas.W : FRONT.diner.W) / 2, shop: this.scene, near: false, open: 0, want: false }, gas = stop.gas;
+    const o = sitePoint(stop, 0, 0); s.group.add(this.pave(stop));
     let last!: THREE.Object3D; const put = (n: string, e: number, dz: number, solid?: [number, number][], hw = 0, hl = 0, tall = 4, r?: number) => { const q = sitePoint(stop, e, dz), m = this.proto[n].clone(); m.position.set(q.x - o.x, height(q.x, q.z), q.z - o.z); m.rotation.y = q.h; s.group.add(m); last = m; for (const [ox, oz] of solid ?? []) { const c = Math.cos(q.h), t = Math.sin(q.h); s.boxes.push({ x: q.x + ox * c + oz * t, z: q.z - ox * t + oz * c, yaw: q.h, hw, hl, r, y0: height(q.x, q.z), y1: height(q.x, q.z) + tall }); } };
     const shopDz = gas ? 28.8 : 0; put('shop' + (gas ? 1 : 0), 46.6, shopDz); { // walls, with a gap at the door, and everything inside
       const q = sitePoint(stop, 46.6, shopDz), c = Math.cos(q.h), t = Math.sin(q.h), y = height(q.x, q.z), f = gas ? FRONT.gas : FRONT.diner, H = f.W / 2, P = interiors(SUN)[gas ? 'gas' : 'diner']; s.shop = last; s.yaw = q.h; s.at = (x, z) => ({ x: q.x + x * c + z * t, z: q.z - x * t + z * c }); s.local = (x, z) => [(x - q.x) * c - (z - q.z) * t, (x - q.x) * t + (z - q.z) * c];

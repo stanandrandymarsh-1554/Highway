@@ -4,7 +4,7 @@ An endless desert highway with a full vehicle simulation, for iPhone (Home Scree
 
     npm install
     npm run dev      # play locally
-    npm test         # headless road test of every car: 0-60, braking, skidpad, stability, then crash tests
+    npm test         # headless road test of every car: 0-60, braking, skidpad, stability, AI driving, then crash and price tests
     npm run build    # type-check and build to dist/
 
 ## Layout
@@ -16,6 +16,9 @@ An endless desert highway with a full vehicle simulation, for iPhone (Home Scree
 - `src/cars/walker.ts` – people. Walking and running follow joint-angle curves, with the standing foot pinned to the ground (`/tools/gait.html`).
 - `src/world/interior.ts` – the insides of the market and the diner, and the places people stand or sit in them.
 - `src/world` – road (pure functions of distance), terrain, plants, sky, gas stations and diners (`stops.ts`), traffic, parking and theft (`traffic.ts`).
+- `src/world/shops.ts` – Dusty's Auto, the car buyer, between gas stations on either side of the road.
+- `src/game/catalog.ts` – what each car is, how common it is, and every price: stolen sale, registration, repairs. Change `worth` and the rest follows.
+- `src/game/race.ts`, `src/physics/pilot.ts` – chance street races. Rivals run on the same physics as the player; the pilot is the driver.
 - `src/render`, `src/audio`, `src/ui` – car model, cameras, smoke and skid marks, engine sound, controls, garage.
 - `tools/prepare-car.mjs` – rebuilds `src/assets/car.glb` from the Khronos sample model.
 
