@@ -19,6 +19,7 @@ An endless desert highway with a full vehicle simulation, for iPhone (Home Scree
 - `src/world/shops.ts` – Dusty's Auto, the car buyer, between gas stations on either side of the road. `workshop.ts` is the building and everything in it.
 - `src/game/catalog.ts` – what each car is, how common it is, and every price: stolen sale, registration, repairs, upgrades (`PARTS`). Change `worth` and the rest follows.
 - `src/game/race.ts`, `src/physics/pilot.ts` – chance street races. Rivals run on the same physics as the player; the pilot is the driver.
+- `src/game/police.ts`, `src/game/charges.ts` – the highway patrol: who gets reported for what, how pursuit cars and officers behave, and the fines.
 - `src/render`, `src/audio`, `src/ui` – car model, cameras, smoke and skid marks, engine sound, controls, garage.
 - `tools/prepare-car.mjs` – rebuilds `src/assets/car.glb` from the Khronos sample model.
 

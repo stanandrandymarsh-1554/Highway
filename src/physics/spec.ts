@@ -103,6 +103,8 @@ export const CARS: Record<string, CarSpec> = {
   palomino: make({ kg: 1720, wf: 0.53, cg: 0.5, wb: 2.72, track: 1.6, R: 0.35, fo: 0.92, L: 4.79, W: 1.92, H: 1.38, clear: 0.15, curve: [[0, 280], [1000, 400], [2000, 465], [3000, 510], [4600, 569], [6000, 530], [7000, 468], [7400, 390], [7900, 260]], red: 7300, gears: [4.7, 2.99, 2.15, 1.77, 1.52, 1.28, 1, 0.85, 0.69], final: 3.3, drive: 0, mu: 1.13, rear: [1.24, 0.88], hz: [1.45, 1.6], arb: [34, 12], cdA: 0.8, lock: 0.35, shift: 0.1, peakY: 0.133, cyl: 8, gov: 155 }),
   concept: BASE,
 };
+// police cars: the same cars with heavier springs, better brakes and tyres, and a sergeant who signs for the fuel
+CARS.patrol = { ...CARS.cruiser, governor: 0 }; CARS.pursuit = { ...CARS.palomino, governor: 0 };
 { const f = CARS.flat6; f.tireF.mu = 1.17; f.tireR.mu = 1.36; f.tireR.latRatio = 0.85; f.clAF = 0.02; f.clAR = 0.04; const c = CARS.coupe; c.tireR.mu = 1.27; c.tireR.latRatio = 0.89; c.clAF = 0; c.clAR = 0.02; }
 
 // ---------------------------------------------------------------- modifications

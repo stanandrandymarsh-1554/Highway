@@ -9,7 +9,7 @@ export interface Design {
   bowF: number; bowR: number; plan: Pt[]; side: Pt[]; crown: number; edge: number; flare: number;
   cab: { bf: number; rf: number; rr: number; br: number; hb: number; hr: number; crown: number; arc: number; taper: number; r: number };
   dlo: { front: number; rear: number; rearTop: number; splits: number[]; top: number; lines: number[] }; // side glass and door shut lines
-  wheel: 'steel' | 'alloy5' | 'multi' | 'muscle' | 'truck' | 'mesh'; trim: 'body' | 'black' | 'chrome'; seats: number; bed?: [number, number]; spoiler?: number; /** Engine behind the seats. */ rear?: boolean; /** Black plastic over the wheel arches. */ clad?: boolean; rails?: boolean; /** Spare wheel on the tailgate. */ spare?: boolean; /** Tall rear wing: height above the deck, chord. */ wing?: [number, number]; splitter?: boolean; scoop?: boolean; /** Dark openings in the flanks. */ vents?: Pt[][]; /** Second colour over the bonnet, roof and boot. */ two?: string; louvres?: boolean; lightbar?: boolean; exhaust: number; tint: number;
+  wheel: 'steel' | 'alloy5' | 'multi' | 'muscle' | 'truck' | 'mesh'; trim: 'body' | 'black' | 'chrome'; seats: number; bed?: [number, number]; spoiler?: number; /** Engine behind the seats. */ rear?: boolean; /** Black plastic over the wheel arches. */ clad?: boolean; rails?: boolean; /** Spare wheel on the tailgate. */ spare?: boolean; /** Tall rear wing: height above the deck, chord. */ wing?: [number, number]; splitter?: boolean; scoop?: boolean; /** Dark openings in the flanks. */ vents?: Pt[][]; /** Second colour over the bonnet, roof and boot. */ two?: string; louvres?: boolean; lightbar?: boolean; /** White doors with lettering, push bar on the nose. */ police?: boolean; exhaust: number; tint: number;
   front: Face; back: Face; colors: string[];
 }
 export interface Face { lights: Pt[]; round?: [number, number, number]; inner?: Pt[]; grille?: Pt[]; grilleStyle?: 'bars' | 'mesh' | 'chrome' | 'none'; intake?: Pt[]; bumper?: [number, number]; plate: number; bar?: [number, number] }
@@ -224,4 +224,7 @@ export const DESIGNS: Design[] = [
     front: { lights: [[0.56, 0.68], [0.86, 0.71], [0.84, 0.81], [0.58, 0.78]], inner: [[0.62, 0.705], [0.74, 0.715], [0.74, 0.77], [0.64, 0.765]], grille: [[0, 0.58], [0.5, 0.58], [0.54, 0.78], [0, 0.79]], grilleStyle: 'mesh', intake: [[0, 0.24], [0.72, 0.24], [0.64, 0.42], [0, 0.42]], plate: 0.48 },
     back: { lights: [[0.46, 0.76], [0.86, 0.76], [0.86, 0.94], [0.46, 0.94]], intake: [[0, 0.28], [0.72, 0.28], [0.66, 0.42], [0, 0.42]], plate: 0.62 } },
 ];
-export const designOf = (id: string) => DESIGNS.find((d) => d.id === id);
+/** Police versions of cars you can also meet as civilians. Not for sale. */
+const badge = (id: string, from: string, name: string): Design => ({ ...DESIGNS.find((d) => d.id === from)!, id, name, police: true, colors: ['#0b0c0f'], tint: 0.3 });
+export const POLICE: Design[] = [badge('patrol', 'cruiser', 'Patrol car'), badge('pursuit', 'palomino', 'Pursuit car')];
+export const designOf = (id: string) => DESIGNS.find((d) => d.id === id) ?? POLICE.find((d) => d.id === id);

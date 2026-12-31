@@ -4,7 +4,7 @@ import { Pilot } from '../physics/pilot.ts';
 import type { Vehicle } from '../physics/vehicle.ts';
 import type { Npc, Traffic } from '../world/traffic.ts';
 import { centerX, headingAt, height, INNER, OUTER, LANES } from '../world/road.ts';
-import { money } from './catalog.ts';
+import { INFO, money } from './catalog.ts';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 interface Rival { c: Npc; pilot: Pilot; lane: number; think: number; stuck: number; touch: number; out: boolean; done: number; mean: number; shove: number; shoveT: number; slot: number; /** Won't go faster than this, so nobody is simply out of reach. */ cap: number }
@@ -17,10 +17,10 @@ export function entryFee(s: CarSpec) { const { pw } = pace(s); return pw < 110 ?
 
 /** Chance meetings with two to four other drivers who fancy a race. They run on the same physics as you, so contact counts. */
 export class Races {
-  state: 'idle' | 'approach' | 'offer' | 'count' | 'go' | 'over' = 'idle'; wait = 75; rivals: Rival[] = []; private t = 0; private fee = 0; private z0 = 0; private long = 0; private place = 0; private told = false; private bonus = 0; private after = 0; private lines: string[] = [];
+  /** Nobody asks for a race with the police about. */ quiet = false; state: 'idle' | 'approach' | 'offer' | 'count' | 'go' | 'over' = 'idle'; wait = 75; rivals: Rival[] = []; private t = 0; private fee = 0; private z0 = 0; private long = 0; private place = 0; private told = false; private bonus = 0; private after = 0; private lines: string[] = [];
   private traffic: Traffic; private ui: RaceUi; private gate = new THREE.Group(); private els = { card: document.querySelector<HTMLElement>('#offer')!, strip: document.querySelector<HTMLElement>('#race')!, count: document.querySelector<HTMLElement>('#count')! }; private shown = '';
   constructor(scene: THREE.Scene, traffic: Traffic, ui: RaceUi) {
-    this.traffic = traffic; this.ui = ui; traffic.steerRace = (c, dt) => this.steer(c, dt); this.gate.visible = false; scene.add(this.gate);
+    this.traffic = traffic; this.ui = ui; this.gate.visible = false; scene.add(this.gate);
     const c = document.createElement('canvas'); c.width = 512; c.height = 64; const g = c.getContext('2d')!; for (let i = 0; i < 32; i++) for (let j = 0; j < 4; j++) { g.fillStyle = (i + j) % 2 ? '#111' : '#f2efe8'; g.fillRect(i * 16, j * 16, 16, 16); } const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; const w = OUTER - INNER + 2, m = new THREE.MeshStandardMaterial({ map: tx, roughness: 0.8, side: THREE.DoubleSide }), post = new THREE.MeshStandardMaterial({ color: 0x33363a, roughness: 0.6 });
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, 1.5, 0.12), m); b.position.y = 6.4; this.gate.add(b); for (const s of [1, -1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 8.4, 10), post); p.position.set(s * w / 2, 3.2, 0); this.gate.add(p); } const line = new THREE.Mesh(new THREE.PlaneGeometry(w - 3, 1.6).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tx, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 })); line.position.y = 0.05; line.name = 'line'; this.gate.add(line);
     this.els.card.addEventListener('pointerdown', (e) => { const b2 = (e.target as HTMLElement).closest('button'); if (!b2) return; e.preventDefault(); e.stopPropagation(); if (b2.dataset.go !== undefined) this.accept(); else this.decline(); });
@@ -30,7 +30,7 @@ export class Races {
 
   /** Rivals of about the same speed as the player's car, tuned if need be. */
   private field(me: CarSpec, id: string, n: number): { id: string; setup: Setup }[] {
-    const P = pace(me), all: { id: string; setup: Setup; miss: number }[] = []; for (const k of Object.keys(CARS)) if (k !== 'concept') for (const engine of [0, 1, 2, 3]) { const setup = { ...STOCK, engine, tires: engine > 1 ? 2 : 1, abs: 1, esc: 1, tc: 1 }, q = pace(buildSpec(k, setup)); all.push({ id: k, setup, miss: Math.abs(Math.log(q.pw * 0.98 / P.pw)) + 1.4 * Math.abs(Math.log(q.top / P.top)) + engine * 0.05 + (k === id ? 0.08 : 0) }); }
+    const P = pace(me), all: { id: string; setup: Setup; miss: number }[] = []; for (const k of Object.keys(CARS)) if (k !== 'concept' && INFO[k]) for (const engine of [0, 1, 2, 3]) { const setup = { ...STOCK, engine, tires: engine > 1 ? 2 : 1, abs: 1, esc: 1, tc: 1 }, q = pace(buildSpec(k, setup)); all.push({ id: k, setup, miss: Math.abs(Math.log(q.pw * 0.98 / P.pw)) + 1.4 * Math.abs(Math.log(q.top / P.top)) + engine * 0.05 + (k === id ? 0.08 : 0) }); }
     all.sort((a, b) => a.miss - b.miss); const best: typeof all = []; for (const a of all) if (!best.some((b) => b.id === a.id)) best.push(a); return best.slice(0, 7).sort(() => Math.random() - 0.5).slice(0, n); }
 
   /** They come up from behind. */
@@ -53,7 +53,7 @@ export class Races {
     this.car = car; this.on = drive; const z = car.pos[2], d = this.off(car.pos[0], z), onRoad = d < -INNER && d > -OUTER, ahead = car.R[8] > 0.7; this.t += this.state === 'count' ? -dt : dt; if (!this.traffic.cars.length) this.near = [];
     this.rivals = this.rivals.filter((r) => { const here = this.traffic.cars.includes(r.c); if (!here) r.out = true; return here || this.racing; });
     this.near = this.traffic.cars.filter((o) => o.mode !== 'parked').map((o) => ({ d: this.off(o.bx, o.bz), z: o.bz, v: o.vz, hw: o.hw, hl: o.hl, o })); { const s = car.spec, L = s.body.front + s.body.rear + s.cgToFront + s.cgToRear; this.near.push({ d, z: z + (s.cgToFront + s.body.front - L / 2), v: car.vel[2], hw: s.body.width / 2, hl: L / 2 }); }
-    if (this.state === 'idle') { if (drive && onRoad && ahead && car.speed > 17) this.wait -= dt; if (this.wait <= 0 && drive && onRoad && ahead && car.speed > 17 && car.power > 0.6) { const fee = entryFee(car.spec); if (this.ui.cash() < fee && this.told) this.wait = 45; else { this.told = this.ui.cash() < fee; this.meet(car, id); } } }
+    if (this.quiet && this.busy && !this.racing) this.decline(); if (this.state === 'idle') { if (drive && !this.quiet && onRoad && ahead && car.speed > 17) this.wait -= dt; if (this.wait <= 0 && drive && !this.quiet && onRoad && ahead && car.speed > 17 && car.power > 0.6) { const fee = entryFee(car.spec); if (this.ui.cash() < fee && this.told) this.wait = 45; else { this.told = this.ui.cash() < fee; this.meet(car, id); } } }
     else if (this.state === 'approach') { const close = this.rivals.filter((r) => Math.abs(r.c.z - z) < 34).length; if (!drive || car.speed < 9 || !onRoad && this.t > 4 || this.t > 24) this.decline(); else if (this.rivals.length && (close === this.rivals.length || this.t > 13 && close >= 2)) { for (const r of [...this.rivals]) if (Math.abs(r.c.z - z) > 80) { this.traffic.retire(r.c, false); this.rivals.splice(this.rivals.indexOf(r), 1); } this.state = 'offer'; this.t = 0; this.long = clamp(Math.round(pace(car.spec).top * 0.72 * 62 / 200) * 200, 2400, 5200); this.ui.honk(this.rivals[0].c); } }
     else if (this.state === 'offer') { if (!drive || car.speed < 6 || this.t > 14 || this.rivals.length < 2) this.decline(); }
     else if (this.state === 'count') { const n = Math.ceil(this.t); if (this.t <= 0) { this.state = 'go'; this.t = 0; this.z0 = z; this.bonus = 0; this.place = 0; this.lines = []; for (const r of this.rivals) { r.done = 0; r.touch = 99; } this.ui.beep(true); this.setGate(z + this.long); this.els.count.textContent = 'Go'; this.after = 0.9; } else if (n <= 3 && this.els.count.textContent !== String(n)) { this.els.count.textContent = String(n); this.els.count.classList.add('on'); this.ui.beep(false); } }
@@ -73,7 +73,7 @@ export class Races {
     this.lines = [why || (at === 1 ? 'You won' : `${nth(at)} of ${n}`), at === 1 ? `+${money(win)}` : win ? `Entry fee back, ${money(win)}` : `Lost the ${money(this.fee)} entry`]; if (this.bonus) this.lines.push(`Wrecks: +${money(this.bonus)}`); for (const r of this.rivals) if (!r.out && r.c.mode === 'race') this.traffic.retire(r.c, false); this.rivals = []; this.state = 'over'; this.t = 0; }
 
   /** Pick a lane and a speed the way a quick driver in traffic would. */
-  private steer(c: Npc, dt: number) {
+  steer(c: Npc, dt: number) {
     const r = this.rivals.find((q) => q.c === c), p = c.phys!; if (!r || !this.car) return; const z = c.bz, v = Math.max(0, p.speed), d = this.off(c.bx, c.bz), pz = this.car.pos[2], pv = this.on ? this.car.vel[2] : 25, free = this.state === 'go';
     let top = free ? r.cap : 130; if (this.state === 'approach' || this.state === 'offer' || this.state === 'count') top = pv + clamp((pz + r.slot - c.z) * 0.28 - (v - pv) * 0.1, -8, 12); else if (free) { const lead = c.z - pz; if (lead > 45) top = Math.min(top, Math.max(24, pv * clamp(1.04 - (lead - 45) / 1500, 0.94, 1.04))); } // wait for company when far in front
     const room = (at: number, wide: number, a: number) => { let m = top; for (const o of this.near) { if ((o as { o?: Npc }).o === c) continue; if (Math.abs(o.d - at) > o.hw + c.hw + wide) continue; const gap = o.z - z - o.hl - c.hl; if (gap < -o.hl - c.hl) continue; const ov = Math.max(0, o.v); m = Math.min(m, gap < 1.5 ? Math.max(0, ov - 1.5) : Math.sqrt(ov * ov + 2 * a * (gap - 1.5))); } return m; };
