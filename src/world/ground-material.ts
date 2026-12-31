@@ -76,7 +76,7 @@ export function makeGroundMaterial(noise: THREE.Texture) {
         float crack = (1.0 - smoothstep(0.03, 0.10 + farF * 0.2, texture2D(tN, uv / vec2(34.1, 64.0) + 0.21).b)) * smoothstep(0.5, 0.62, texture2D(tN, uv / 256.0 + 0.5).a) * (1.0 - farF);
         asp = mix(asp, vec3(0.022), crack * 0.8);
         float joint = line(abs(ad - ${LANE0.toFixed(2)} - ${LANE_W.toFixed(2)}) - 0.22, 0.025, fd); asp *= 1.0 - 0.35 * joint * nB.r;
-        gRough = mix(0.90, 0.74, track * 0.7) - crack * 0.25; gBump = (nD.ga - 0.5) * 0.42 * (1.0 - 0.35 * track);
+        gRough = mix(0.90, 0.74, track * 0.7) + crack * 0.05; gBump = (nD.ga - 0.5) * 0.42 * (1.0 - 0.35 * track);
         // rumble strips
         float inS = abs(ad - ${(LANE_END + 0.45).toFixed(2)}), inI = abs(ad - ${(LANE0 - 0.45).toFixed(2)});
         float rs = step(min(inS, inI), 0.2), rz = fract(z * 853.0 / 256.0 / 1.0);
