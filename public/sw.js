@@ -8,5 +8,5 @@ self.addEventListener('fetch', (e) => {
   else e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const k = r.clone(); caches.open(C).then(async (c) => { await c.put(e.request, k); if (e.request.mode === 'navigate') prune(c, r.url); }); } return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || Response.error())));
 });
 async function prune(c, url) { // drop assets the current page no longer names, keeping recent ones
-  const keys = (await c.keys()).filter((k) => new URL(k.url).pathname.startsWith('/assets/')); if (keys.length > 24) for (const k of keys.slice(0, keys.length - 12)) await c.delete(k);
+  const keys = (await c.keys()).filter((k) => new URL(k.url).pathname.startsWith('/assets/')); if (keys.length > 90) for (const k of keys.slice(0, keys.length - 60)) await c.delete(k);
 }

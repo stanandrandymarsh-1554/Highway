@@ -13,7 +13,7 @@ export class OnFoot {
   private traffic: Traffic; private lock: LockGame; private ev: { take(c: Npc): void; say(s: string, ms?: number): void; click(): void; foot(run: boolean): void };
   constructor(scene: THREE.Scene, traffic: Traffic, lock: LockGame, ev: OnFoot['ev'], mine: Mine) {
     this.traffic = traffic; this.lock = lock; this.ev = ev; const me = this.me = new Person(-1, null, scene), d = traffic.doorOf(mine); me.manual = 0; me.x = d.x; me.z = d.z; me.yaw = mine.yaw + Math.PI / 2; traffic.own = mine; traffic.people.push(me); this.push(mine);
-    traffic.onHit = (vx, vz) => { if (me.down > 0) return; this.quit(); me.down = 3; this.fx = vx * 0.55; this.fz = vz * 0.55; me.yaw = Math.atan2(-vx, -vz); ev.say('Watch the traffic', 2200); };
+    traffic.onHit = (vx, vz) => { if (me.down > 0) return; this.quit(); if (Math.hypot(vx, vz) < 3) { this.fx = vx * 1.4; this.fz = vz * 1.4; return; } me.knock(vx, vz); this.vx = this.vz = this.fx = this.fz = 0; ev.say('Watch the traffic', 2200); };
     traffic.onCaught = (p) => { const c = this.job?.car; if (!c || p.car !== c) return; this.quit(); this.barred.set(c, this.t + 20); const dx = me.x - p.x, dz = me.z - p.z, r = Math.hypot(dx, dz) || 1; this.fx = dx / r * 4; this.fz = dz / r * 4; ev.say('The owner caught you. Clear off and try later.', 3200); };
   }
   /** Leaves the world, e.g. when getting into a car. */
@@ -25,7 +25,7 @@ export class OnFoot {
 
   begin() { // start on the door of the car next to you
     const n = this.near; if (this.job || !n || n.kind !== 'locked') return; const c = n.car, m = this.me; if ((this.barred.get(c) ?? 0) > this.t) { this.ev.say('They are watching this one. Give it a minute.', 2200); return; }
-    const d = this.traffic.doorOf(c); this.job = { car: c, phase: 'door', slips: 0 }; m.x = d.x; m.z = d.z; m.yaw = c.yaw - Math.PI / 2; this.vx = this.vz = 0; m.act = 'work'; const S = SECURITY[c.id]; this.lock.begin(S.door, () => this.inside(), () => this.slip(), this.ev.click); }
+    const d = this.traffic.doorOf(c); this.job = { car: c, phase: 'door', slips: 0 }; m.x = d.x; m.z = d.z; m.yaw = c.yaw - Math.PI / 2; this.vx = this.vz = 0; m.act = 'bench'; const S = SECURITY[c.id]; this.lock.begin(S.door, () => this.inside(), () => this.slip(), this.ev.click); }
   private inside() { const j = this.job; if (!j) return; j.phase = 'start'; this.me.inside = true; this.me.act = 'none'; j.car.vis.setDriver(-1); this.me.x = j.car.bx; this.me.z = j.car.bz; if (j.car.alarm <= 0) this.ev.say('Door open', 1200); this.lock.begin(SECURITY[j.car.id].start, () => { const c = j.car; this.job = null; this.ev.take(c); }, () => this.slip(), this.ev.click); }
   private slip() { const j = this.job; if (!j) return; const S = SECURITY[j.car.id]; j.slips++; if (j.slips === S.slack + 1 || j.slips > S.slack && j.slips % 2 === 0) { const came = this.traffic.raise(j.car, S.alarm); if (came) this.ev.say(S.alarm ? 'The alarm is going off. The owner is coming.' : 'You were heard. The owner is coming.', 2600); } }
 
@@ -33,7 +33,7 @@ export class OnFoot {
     const m = this.me; this.t += dt; if (this.job && !this.traffic.cars.includes(this.job.car)) { this.job = null; this.lock.stop(); m.inside = false; m.act = 'none'; } if (this.job && this.job.car.mode !== 'parked') this.quit();
     if (this.job) { m.manual = 0; this.near = null; return; }
     const q = Math.hypot(stick[0], stick[1]), k = Math.min(1, q), sp = q < 0.12 || m.down > 0 ? 0 : run || q > 0.93 ? 4.9 : 0.5 + 1.35 * k, a = cam + Math.atan2(-stick[0], stick[1]), tx = sp ? Math.sin(a) * sp : 0, tz = sp ? Math.cos(a) * sp : 0, e = 1 - Math.exp(-dt * (sp ? 8 : 12)); this.vx += (tx - this.vx) * e; this.vz += (tz - this.vz) * e;
-    const f = Math.exp(-dt * 2.6); this.fx *= f; this.fz *= f; const ox = m.x, oz = m.z; m.x += (this.vx + this.fx) * dt; m.z += (this.vz + this.fz) * dt; this.collide(); this.collide();
+    const f = Math.exp(-dt * 2.6); this.fx *= f; this.fz *= f; if (m.walk.doll) { this.near = null; return; } const ox = m.x, oz = m.z; m.x += (this.vx + this.fx) * dt; m.z += (this.vz + this.fz) * dt; this.collide(); this.collide();
     for (const p of this.traffic.people) if (p !== m && !p.inside && p.down <= 0) { const dx = m.x - p.x, dz = m.z - p.z, r = Math.hypot(dx, dz); if (r < 0.5 && r > 1e-3) { m.x += dx / r * (0.5 - r); m.z += dz / r * (0.5 - r); } }
     const v = Math.hypot(this.vx, this.vz), moved = Math.hypot(m.x - ox, m.z - oz) / Math.max(dt, 1e-3); m.manual = v > 0.15 ? Math.min(v, moved + 0.4) : 0; if (v > 0.25 && m.down <= 0) m.yaw += wrap(Math.atan2(this.vx, this.vz) - m.yaw) * Math.min(1, dt * 11);
     if (m.manual > 0.5) { this.stepT -= dt * (m.manual > 2.6 ? 3.0 : 0.75 + m.manual * 0.75); if (this.stepT <= 0) { this.stepT = 1; this.ev.foot(m.manual > 2.6); } }

@@ -9,7 +9,7 @@ export const CEIL = 3.0, IN = 4.6;
 export const FRONT = { gas: { W: 28, win: [[-13.2, -1.15], [1.15, 10.9]], z0: -13.85, z1: 11.2 }, diner: { W: 24, win: [[-11.3, -1.15], [1.15, 11.3]], z0: -11.85, z1: 11.85 } };
 
 // ---- one picture sheet with every packet, label, sign and menu on it
-type Rect = [number, number, number, number]; const SHEET = 2048, CELL = 128, cells: Rect[] = [], R: Record<string, Rect> = {};
+export type Rect = [number, number, number, number]; const SHEET = 2048, CELL = 128, cells: Rect[] = [], R: Record<string, Rect> = {};
 const uv = (x: number, y: number, w: number, h: number, pad = 2): Rect => [(x + pad) / SHEET, 1 - (y + h - pad) / SHEET, (x + w - pad) / SHEET, 1 - (y + pad) / SHEET];
 let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, any = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];
 const HUES = ['#c8102e', '#e8731a', '#f2b705', '#2f8f3a', '#0f6fb5', '#5a2d82', '#1a1a1a', '#0a8f8f', '#d81e6a', '#7a3b12', '#f3efe2', '#23408e'];
@@ -42,9 +42,9 @@ function sheet() {
 const GROUP: Record<string, [number, number]> = {}, pickCell = (k: string, i = Math.floor(rnd() * 99)) => { const [a, n] = GROUP[k]; return cells[a + i % n]; };
 
 // ---- geometry, gathered into one mesh per building
-type P3 = [number, number, number]; const WHITE: Rect = [8 / SHEET, 1 - 100 / SHEET, 100 / SHEET, 1 - 8 / SHEET]; const colour = new THREE.Color();
-interface Look { c?: number; k?: number; glow?: number; gloss?: number; kind?: number; r?: Rect; /** Which faces carry the picture: any of x X y Y z Z (capital = positive side). */ on?: string; skip?: string }
-class Geo {
+export type P3 = [number, number, number]; const WHITE: Rect = [8 / SHEET, 1 - 100 / SHEET, 100 / SHEET, 1 - 8 / SHEET]; const colour = new THREE.Color();
+export interface Look { c?: number; k?: number; glow?: number; gloss?: number; kind?: number; r?: Rect; /** Which faces carry the picture: any of x X y Y z Z (capital = positive side). */ on?: string; skip?: string }
+export class Geo {
   p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; s: number[] = []; i: number[] = [];
   vert(p: P3, n: P3, u: number, v: number, l: Look, k = 1) { this.p.push(...p); this.n.push(...n); this.u.push(u, v); colour.set(l.c ?? 0xffffff); const q = (l.k ?? 1) * k; this.c.push(colour.r * q, colour.g * q, colour.b * q); this.s.push(l.glow ?? 0, l.gloss ?? 0, l.kind ?? 0); return this.p.length / 3 - 1; }
   /** Corners anticlockwise seen from the front, starting bottom left. */
@@ -90,7 +90,7 @@ function litMaterial(map: THREE.Texture, gas: boolean, sun: THREE.Vector3) {
       totalEmissiveRadiance += diffuseColor.rgb * vS.x; if (vS.z > 2.5 && vS.z < 3.5) totalEmissiveRadiance += LAMP * 1.5 * panels(vP.xz, 0.01 + fwidth(vP.x));`); };
   return m;
 }
-const clear = () => new THREE.MeshStandardMaterial({ color: 0xa8c4c4, transparent: true, opacity: 0.13, roughness: 0.04, metalness: 0, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1 });
+export const clear = () => new THREE.MeshStandardMaterial({ color: 0xa8c4c4, transparent: true, opacity: 0.13, roughness: 0.04, metalness: 0, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1 });
 
 const STEEL = 0xb9bdbf, DARK = 0x1c1f21, TAU = Math.PI * 2;
 /** Room shell: floor with soft shadows baked round the fixtures, ceiling, and linings for the outside walls. */
