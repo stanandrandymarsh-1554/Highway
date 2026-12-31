@@ -61,3 +61,9 @@ h1 { margin: 0; font-size: clamp(58px, 12vw, 128px); font-weight: 760; letter-sp
 @media (max-height: 480px) and (orientation: landscape) { .telemetry .cluster { left: 54%; } }
 @media (max-width: 800px) and (orientation: landscape) { .cluster { left: 41%; width: 218px; } .telemetry .cluster { left: 47%; } .tools button { width: 42px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+#garage .seg em, #garage .kit em { display: block; font-style: normal; font-weight: 680; font-size: 13px; color: var(--amber); margin-top: 2px; } #garage .seg em.dear, #garage .kit em.dear { color: inherit; opacity: .6; }
+#garage .kit { display: block; width: 100%; text-align: left; min-height: 46px; padding: 9px 12px; border-radius: 9px; background: rgba(244,239,230,.1); } .kit b { display: block; font-size: 14px; font-weight: 600; } .kit small { font-size: 12px; opacity: .8; }
+input[type=range]:disabled { opacity: .35; }
+#garage .note:has(+ .row) { margin: 0 0 14px; }
+@media (orientation: landscape) { body[data-mode=garage] #toast { left: calc((100vw - min(430px, 54vw)) / 2); max-width: calc(100vw - min(430px, 54vw) - 40px); } }

@@ -1,5 +1,6 @@
 import type { Vehicle } from '../physics/vehicle.ts';
 import { designOf } from '../cars/designs.ts';
+import { CARS, STOCK, type Setup } from '../physics/spec.ts';
 
 // What every car is, what it's worth, how often you'll see one, and everything to do with money.
 
@@ -34,6 +35,25 @@ export const money = (v: number) => (v < 0 ? '−$' : '$') + Math.abs(Math.round
 
 /** How wrecked a car is, 0 to 1. */
 export function damageOf(c: Vehicle) { let d = Math.min(0.55, (c.shell?.absorbed ?? 0) / 260000) + (1 - c.power) * 0.25 + (c.leak > 0.05 ? 0.08 : 0) + (c.shell ? c.shell.off.size * 0.025 : 0); for (const w of c.wheels) d += w.gone ? 0.1 : w.flat ? 0.03 : Math.abs(w.toe) > 0.03 ? 0.03 : 0; return Math.min(0.9, d < 0.004 ? 0 : d); }
-export const offerFor = (id: string, clean: boolean, damage: number) => tidy((clean ? cleanPrice(id) : streetPrice(id)) * (1 - 0.9 * damage));
+/** parts: what the upgrades fitted to it add. */
+export const offerFor = (id: string, clean: boolean, damage: number, parts = 0) => tidy(((clean ? cleanPrice(id) : streetPrice(id)) + parts) * (1 - 0.9 * damage));
 export const repairBill = (id: string, damage: number) => (damage > 0 ? Math.max(20, tidy(streetPrice(id) * 0.35 * damage)) : 0);
+
+// ---- upgrades. Each is a flat amount plus a share of what the car sells for, so a hatchback is cheap to tune and a hypercar isn't.
+export type Slot = 'engine' | 'drive' | 'gearing' | 'tires' | 'aero' | 'weight' | 'springs' | 'diff';
+/** By option number; 0,0 comes with the car. springs and diff are kits that unlock their sliders. */
+const PARTS: Record<Slot, [number, number][]> = {
+  engine: [[0, 0], [200, 0.12], [600, 0.35], [1200, 0.8]], drive: [[0, 0], [400, 0.14], [600, 0.2], [400, 0.14]], gearing: [[100, 0.04], [0, 0], [100, 0.04]],
+  tires: [[60, 0.01], [0, 0], [250, 0.07], [200, 0.05]], aero: [[0, 0], [150, 0.05], [400, 0.14]], weight: [[0, 0], [150, 0.05], [400, 0.14]], springs: [[0, 0], [250, 0.08]], diff: [[0, 0], [200, 0.06]],
+};
+const KITS: Record<string, (s: Setup) => boolean> = { springs: (s) => s.springs !== STOCK.springs || s.dampers !== STOCK.dampers || s.ride !== STOCK.ride || s.arbBalance !== STOCK.arbBalance, diff: (s) => s.diff >= 0 };
+export const isPart = (k: string): k is Slot => k in PARTS;
+/** Is this a real entry in a car's list of bought parts, such as engine2? */
+export const isBought = (q: unknown) => typeof q === 'string' && isPart(q.slice(0, -1)) && !!PARTS[q.slice(0, -1) as Slot][+q.slice(-1)];
+/** What a part costs for this car. Turning a car into what it already is costs nothing. */
+export function partPrice(id: string, k: Slot, v: number) { const f = CARS[id].driveFront; if (k === 'drive' && ((v === 1 && f === 0) || (v === 3 && f === 1))) return 0; const [a, b] = PARTS[k][v]; return a ? tidy(a + b * streetPrice(id)) : 0; }
+/** The paid-for parts a setup is using; how cars tuned back when it was free keep what they have. */
+export function partsIn(id: string, s: Setup) { const o: string[] = []; for (const k of Object.keys(PARTS) as Slot[]) { const v = KITS[k] ? +KITS[k](s) : s[k]; if (partPrice(id, k, v)) o.push(k + v); } return o; }
+/** Dusty gives half of what the parts cost. */
+export const partsWorth = (o: { id: string; parts: string[] }) => o.parts.reduce((n, q) => n + partPrice(o.id, q.slice(0, -1) as Slot, +q.slice(-1)), 0) / 2;
 export const nameOf = (id: string) => designOf(id)?.name ?? 'Mirage Concept';
