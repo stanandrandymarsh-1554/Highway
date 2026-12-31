@@ -27,11 +27,11 @@ const slide = (id: string, label: string, v: number, a: number, b: number, st: n
 const onoff = [{ name: 'Off' }, { name: 'On' }];
 
 let armed = -1; /** The part tapped once, waiting for a second tap to buy it. */ let eyeing = '';
-export interface Deal { damage: number; sell(): void; register(): void; out(): void; leave(): void }
+export interface Deal { damage: number; /** What Dusty keeps on top because the police are after you. */ cut: number; sell(): void; register(): void; out(): void; leave(): void }
 /** Dusty looks over the car you brought. */
 export function renderDealer(el: HTMLElement, p: Prefs, d: Deal) {
-  const o = cur(p), hot = p.at < 0, id = o.id, kit = partsWorth(o), offer = offerFor(id, !hot, d.damage, kit), whole = offerFor(id, !hot, 0, kit), fee = registerFee(id), last = !hot && p.cars.length < 2, short = fee - p.cash, state = d.damage === 0 ? 'Not a scratch' : d.damage < 0.12 ? 'A few dents' : d.damage < 0.4 ? 'Knocked about' : 'Wrecked';
-  el.innerHTML = `<header><h2>Dusty's Auto<small>${money(p.cash)}</small></h2><button class="done" data-do="leave">Drive</button></header><section class="deal"><h3>${nameOf(id)}</h3><p>${hot ? 'Stolen' : 'Registered to you'}. ${INFO[id].kind}, ${horsepower(buildSpec(id, o.setup))} hp. ${state}${d.damage ? `, which knocks ${money(whole - offer)} off` : ''}.${kit ? ` That includes ${money(kit)} for the upgrades.` : ''}</p>
+  const o = cur(p), hot = p.at < 0, id = o.id, kit = partsWorth(o), fair = offerFor(id, !hot, d.damage, kit), offer = offerFor(id, !hot, d.damage, kit, d.cut), whole = offerFor(id, !hot, 0, kit), fee = registerFee(id, d.cut), last = !hot && p.cars.length < 2, short = fee - p.cash, state = d.damage === 0 ? 'Not a scratch' : d.damage < 0.12 ? 'A few dents' : d.damage < 0.4 ? 'Knocked about' : 'Wrecked';
+  el.innerHTML = `<header><h2>Dusty's Auto<small>${money(p.cash)}</small></h2><button class="done" data-do="leave">Drive</button></header><section class="deal"><h3>${nameOf(id)}</h3><p>${hot ? 'Stolen' : 'Registered to you'}. ${INFO[id].kind}, ${horsepower(buildSpec(id, o.setup))} hp. ${state}${d.damage ? `, which knocks ${money(whole - fair)} off` : ''}.${kit ? ` That includes ${money(kit)} for the upgrades.` : ''}</p>${d.cut ? `<p class="heat">"You brought the police to my door. I'm keeping another ${Math.round(d.cut * 100)}%." That costs you ${money(fair - offer)}.</p>` : ''}
     <button class="big" data-do="sell" ${last ? 'disabled' : ''}><b>Sell for ${money(offer)}</b><small>${last ? "It's your only car, so Dusty won't take it" : hot ? "You'll drive off in your own car" : "It leaves your garage for good"}</small></button>
     ${hot ? `<button class="big" data-do="register" ${short > 0 ? 'disabled' : ''}><b>Register for ${money(fee)}</b><small>${short > 0 ? `You need ${money(short)} more` : 'Yours for good, kept in your garage'}</small></button>` : ''}
     <button class="plain" data-do="out">Get out here</button></section>`; el.oninput = null;

@@ -5,7 +5,7 @@ import { Pilot } from '../physics/pilot.ts';
 import type { Input, Vehicle } from '../physics/vehicle.ts';
 import type { Solid } from '../physics/crash.ts';
 import { Person, inBox, type Npc, type Traffic } from '../world/traffic.ts';
-import { centerX, headingAt, height, INNER, LANE_END, LANES, OUTER } from '../world/road.ts';
+import { centerX, headingAt, height, INNER, LANE_END, LANES, nearestTrap, OUTER, trapAt } from '../world/road.ts';
 import { BOOK, HEAT_MAX, heatAfter, levelOf, type Crime, type Sheet } from './charges.ts';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -22,7 +22,8 @@ interface Mark { x: number; z: number; vx: number; vz: number; v: number; yaw: n
 /** The highway patrol. Their cars run on the same physics as yours: they can crash, spin, burst tyres and be outrun. */
 export class Police {
   heat = 0; sheet: Sheet = {}; units: Unit[] = []; blocks: Npc[] = []; /** How close you are to being caught, 0 to 1. */ hold = 0; /** Seconds since anyone had eyes on you. */ lost = 0; /** Until the first car is on its way. */ delay = 0; caught = false; on = true;
-  private sent = 0; private cool = 0; private chased = 0; private lookT = 0; private speedT = 0; private blockT = 25; private seen = { x: 0, z: 0, vx: 0, vz: 0 }; private t = 0; private met = false; private raced = false; private raceT = 0; private m!: Mark; private near: { d: number; z: number; v: number; hw: number; hl: number; o: Npc | null }[] = []; private shown = '';
+  private sent = 0; private cool = 0; private chased = 0; private lookT = 0; private postT = 0; private blockT = 25; private seen = { x: 0, z: 0, vx: 0, vz: 0 }; private t = 0; private met = false; private raced = false; private raceT = 0; private m!: Mark; private near: { d: number; z: number; v: number; hw: number; hl: number; o: Npc | null }[] = []; private shown = '';
+  /** Cars sitting by the road with radar, by place; null where nobody is on duty this time. */ posts = new Map<number, Npc | null>(); /** How sharp each officer is this time past, and how long they've had you on radar. */ private radar = new Map<Npc, { luck: number; t: number }>();
   private scene: THREE.Scene; private traffic: Traffic; private ui: PoliceUi; private el = document.querySelector<HTMLElement>('#cops')!;
   constructor(scene: THREE.Scene, traffic: Traffic, ui: PoliceUi) {
     this.scene = scene; this.traffic = traffic; this.ui = ui;
@@ -34,8 +35,20 @@ export class Police {
   /** Something was done. `after`: how long until a car gets there if none is about. */
   report(k: Crime, say: string, after: number) {
     if (this.caught || !this.on) return; const was = this.level; if (k === 'theft' && this.sheet.breakin) { if (--this.sheet.breakin <= 0) delete this.sheet.breakin; } this.sheet[k] = Math.min(BOOK[k].most, (this.sheet[k] ?? 0) + 1); this.heat = heatAfter(this.heat, k); if (this.level > was) { this.sent = Math.min(this.sent, ALLOW[was]); this.ui.say(say, 2800); if (!was) { this.delay = this.patrol(170) ? 0 : after; this.lost = 0; this.chased = 0; this.met = false; this.cool = 0; this.blockT = 25; this.shout(); } } }
-  /** A patrol car in traffic close enough to join in. */
-  private patrol(r: number) { return this.traffic.cars.find((c) => c.cop && c.mode === 'lane' && this.m && Math.hypot(c.x - this.m.x, c.z - this.m.z) < r); }
+  /** The closest patrol car, in traffic or by the road, near enough to join in. */
+  private patrol(r: number) { let b: Npc | undefined; if (this.m) for (const c of this.onDuty()) { const q = Math.hypot(c.bx - this.m.x, c.bz - this.m.z); if (q < r) { r = q; b = c; } } return b; }
+  private onDuty() { const P = [...this.posts.values()]; return this.traffic.cars.filter((c) => c.cop && (c.mode === 'lane' || c.mode === 'parked' && !c.phys && P.includes(c))); }
+  /** Now and then somebody is sitting in one of the places along the road made for it. */
+  private station() {
+    const m = this.m; for (const [k, c] of this.posts) { const z = c ? c.bz : NaN; if (c && (!this.traffic.cars.includes(c) || c.mode !== 'parked')) this.posts.set(k, null); else if (c && Math.abs(z - m.z) > 1300) { this.traffic.remove(c); this.posts.delete(k); } else if (!c && Math.abs(trapAt(k).z - m.z) > 2000) this.posts.delete(k); }
+    const T = nearestTrap(m.z + 700 * (Math.abs(m.vz) > 3 ? Math.sign(m.vz) : m.d > 0 ? -1 : 1)), far = Math.abs(T.z - m.z); if (this.wanted || far > 950 || this.posts.has(T.k)) return; if (far < 420 || Math.random() < 0.5) { this.posts.set(T.k, null); return; }
+    const h = headingAt(T.z), yaw = h + T.yaw, c = this.traffic.park('patrol', centerX(T.z) + T.d / Math.cos(h), T.z, yaw); c.x -= Math.sin(yaw) * c.cz; c.z -= Math.cos(yaw) * c.cz; c.dir = 1; c.vis.setDriver(c.who); this.posts.set(T.k, c); }
+  /** Radar only looks forward from a moving car, so nobody is caught from behind, and not every officer is paying attention. */
+  private clock(dt: number) {
+    const m = this.m, on = this.onDuty(); for (const c of [...this.radar.keys()]) if (!on.includes(c)) this.radar.delete(c); for (const c of on) {
+      const r = Math.hypot(c.bx - m.x, c.bz - m.z); if (r > 320) { this.radar.delete(c); continue; } let q = this.radar.get(c); if (!q) this.radar.set(c, q = { luck: Math.random(), t: 0 }); if (m.foot || m.v < 46) { q.t = 0; continue; }
+      const post = c.mode === 'parked', across = Math.sign(m.d) !== Math.sign(post ? off(c.bx, c.bz) : c.d) && !(post && Math.abs(off(c.bx, c.bz)) < INNER), front = (m.z - c.bz) * c.dir > c.hl + m.hl; if (!(post || front) || r > (across ? 110 : 150)) { q.t = 0; continue; }
+      q.t += dt; if (q.t < 0.8 || q.luck > ((post ? 0.5 : 0.35) + (m.v - 46) / 90) * (across ? 0.3 : 1)) continue; q.t = 0.5; if (!this.clear(c.bx, c.bz, m.x, m.z, this.traffic.walls(m.z))) continue; this.report('speeding', `Clocked at ${this.ui.speed(m.v)}. Pull over.`, 0); return; } }
   private shout() { const c = this.patrol(260); if (c) this.join(c); }
   private unit(c: Npc): Unit { c.siren = true; const free = [0, 1, 2, 3].find((s) => !this.units.some((u) => u.slot === s)) ?? 0; const u: Unit = { c, pilot: new Pilot(), hands: new Driver(), job: 'chase', slot: free, lane: c.lane, think: 0, stuck: 0, back: 0, backs: 0, side: free % 2 ? 1 : -1, push: 0, pushT: 5 + Math.random() * 4, slow: 99, dir: c.dir, sees: false, cop: null, cap: c.id === 'pursuit' ? 82 : 62, wayT: 0, far: 0, halt: false }; this.units.push(u); this.sent++; return u; }
   private join(c: Npc) { if (this.traffic.enlist(c, FIT[c.id] ?? FIT.patrol)) this.unit(c); }
@@ -51,10 +64,10 @@ export class Police {
   update(dt: number, car: Vehicle, me: Person | null, race: { racing: boolean; go: boolean; busy: boolean }) {
     this.t += dt; const s = car.spec, L = s.body.front + s.body.rear + s.cgToFront + s.cgToRear, pc = s.cgToFront + s.body.front - L / 2, yaw = Math.atan2(car.R[6], car.R[8]); const m: Mark = this.m = me ? { x: me.x, z: me.z, vx: 0, vz: 0, v: 0, yaw: me.yaw, hw: 0.3, hl: 0.3, d: off(me.x, me.z), foot: me } : { x: car.pos[0] + car.R[6] * pc, z: car.pos[2] + car.R[8] * pc, vx: car.vel[0], vz: car.vel[2], v: Math.hypot(car.vel[0], car.vel[2]), yaw, hw: s.body.width / 2, hl: L / 2, d: off(car.pos[0], car.pos[2]), foot: null };
     this.units = this.units.filter((u) => { if (this.traffic.cars.includes(u.c)) return true; if (u.cop) this.traffic.drop(u.cop); return false; }); this.blocks = this.blocks.filter((c) => this.traffic.cars.includes(c)); this.traffic.sirens = this.units.filter((u) => u.c.siren && u.job === 'chase').map((u) => u.c); this.traffic.patrols = !this.wanted;
-    if (!this.on) return;
+    if (!this.on) return; if ((this.postT -= dt) <= 0) { this.postT = 0.5; this.station(); }
     // racing and speeding get noticed
     if (race.go && !this.raced) { this.raced = true; this.raceT = Math.random() < 0.6 ? 7 + Math.random() * 16 : Infinity; } if (!race.racing) this.raced = false; if (race.go && (this.raceT -= dt) <= 0) { this.raceT = Infinity; this.report('racing', 'Someone reported the race. Police on the way.', 1); }
-    if (!this.wanted) { this.heat = Math.max(0, this.heat - dt * 0.008); if (!this.heat) this.sheet = {}; const p = !me && m.v > 46 ? this.patrol(120) : undefined; this.speedT = p ? this.speedT + dt : 0; if (p && this.speedT > 0.8) { this.speedT = 0; this.report('speeding', `Clocked at ${this.ui.speed(m.v)}. Pull over.`, 0); } if (!this.wanted) { for (const u of [...this.units]) this.leave(u); this.quiet(); this.draw(); return; } }
+    if (!this.wanted) { this.heat = Math.max(0, this.heat - dt * 0.008); if (!this.heat) this.sheet = {}; this.clock(dt); if (!this.wanted) { for (const u of [...this.units]) this.leave(u); this.quiet(); this.draw(); return; } }
     this.lookT -= dt; if (this.lookT <= 0) { this.lookT = 0.2; const walls = this.traffic.walls(m.z).filter((b) => Math.hypot(b.x - m.x, b.z - m.z) < 260); for (const u of this.units) { const r = Math.hypot(u.c.bx - m.x, u.c.bz - m.z), a = !!u.cop && Math.hypot(u.cop.x - m.x, u.cop.z - m.z) < 55 && (!m.foot?.room ? this.clear(u.cop.x, u.cop.z, m.x, m.z, walls) : u.cop.room === m.foot.room); u.sees = a || u.job === 'chase' && !u.cop && r < (m.foot ? 85 : 210) && !m.foot?.room && this.clear(u.c.bx, u.c.bz, m.x, m.z, walls); } }
     const seen = this.units.some((u) => u.sees); if (seen) { this.met = true; this.lost = 0; const flee = m.v > 12 || !!m.foot && (m.foot.manual ?? 0) > 2.5; if (flee) this.chased += dt; this.seen = { x: m.x, z: m.z, vx: m.vx, vz: m.vz }; if (this.chased > 8) this.sheet.evading = 1; if (flee && this.heat < 2.2) this.heat = Math.min(HEAT_MAX, this.heat + dt * 0.011); } else if (this.delay > 0) this.delay -= dt; else { this.lost += dt; if (this.lost < 8) { this.seen.x += this.seen.vx * dt; this.seen.z += this.seen.vz * dt; } }
     // send more
@@ -66,7 +79,7 @@ export class Police {
     if (!seen && this.delay <= 0 && this.lost > this.hide) this.calloff(); this.draw(); }
   private get hide() { return this.met ? HIDE[this.level] : 40; }
   /** You were out of sight when you changed cars: they're looking for the wrong one. */
-  swapped() { if (this.wanted && this.met && !this.units.some((u) => u.sees)) this.lost = Math.max(this.lost, this.hide - 5); }
+  swapped() { if (!this.wanted || this.units.some((u) => u.sees)) return; if (!this.met) this.delay = 0; this.lost = Math.max(this.lost, this.hide - (this.met ? 5 : 12)); }
 
   /** They've lost you, or you've been dealt with. */
   calloff(say = true) { if (say && this.wanted) this.ui.say(this.met ? 'You lost them' : 'The police have moved on', 2600); this.heat = 0; this.sheet = {}; this.hold = 0; this.lost = 0; this.delay = 0; this.sent = 0; this.met = false; for (const u of [...this.units]) this.leave(u); for (const c of [...this.blocks]) if (Math.abs(c.bz - this.m.z) > 220) this.unblock(c); this.draw(); }

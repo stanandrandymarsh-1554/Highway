@@ -1,7 +1,7 @@
 import type { Solid } from '../physics/crash.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { centerX, headingAt, height, noise, nearestStop, nearestLot, INNER, OUTER, LOT } from './road.ts';
+import { centerX, headingAt, height, noise, nearestStop, nearestLot, nearestTrap, INNER, OUTER, LOT } from './road.ts';
 import { mulberry } from './ground-material.ts';
 import { boulders, maps } from './surfaces.ts';
 
@@ -81,8 +81,9 @@ export class Props {
   /** Deterministic scatter for a chunk, in chunk-local coordinates (z from 0, x relative to world x0). */
   static scatter(ci: number, x0: number): PropSet {
     const r = mulberry(ci * 7919 + 13), z0 = ci * CHUNK, out: PropSet = {}, q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    const trap = nearestTrap(z0 + CHUNK / 2); // kept clear for a patrol car
     const put = (k: string, d: number, z: number, scale: number, rot = r() * 6.28, tilt = 0, sink = 0) => {
-      const wz = z0 + z; { const L = nearestLot(wz); if (d * L.side > OUTER && Math.abs(d) < OUTER + LOT.depth + 16 && Math.abs(wz - L.z) < LOT.half + LOT.ramp + 6) return; } const x = centerX(wz) + d / Math.cos(headingAt(wz)); e.set((r() - 0.5) * tilt, rot, (r() - 0.5) * tilt); q.setFromEuler(e); s.set(scale * (0.9 + r() * 0.2), scale, scale * (0.9 + r() * 0.2)); p.set(x - x0, height(x, wz) - sink, z);
+      const wz = z0 + z; { const L = nearestLot(wz); if (d * L.side > OUTER && Math.abs(d) < OUTER + LOT.depth + 16 && Math.abs(wz - L.z) < LOT.half + LOT.ramp + 6) return; if (Math.abs(wz - trap.z) < 8 && Math.abs(d - trap.d) < 5 && k !== 'leg' && k.slice(0, 4) !== 'sign') return; } const x = centerX(wz) + d / Math.cos(headingAt(wz)); e.set((r() - 0.5) * tilt, rot, (r() - 0.5) * tilt); q.setFromEuler(e); s.set(scale * (0.9 + r() * 0.2), scale, scale * (0.9 + r() * 0.2)); p.set(x - x0, height(x, wz) - sink, z);
       (out[k] ||= []).push(new THREE.Matrix4().compose(p, q, s)); };
     const side = () => (r() < 0.5 ? -1 : 1), far = (a: number, b: number) => a + (b - a) * Math.pow(r(), 1.7);
     for (let i = 0; i < 430; i++) { const d = side() * far(OUTER + 3.5, 460), z = r() * CHUNK; if (noise((z0 + z) / 45, d / 45) < 0.36) continue; put(r() < 0.6 ? 'bushA' : 'bushB', d, z, 0.45 + r() * r() * 1.25, undefined, 0.15, 0.04); }

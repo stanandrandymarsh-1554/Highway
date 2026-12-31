@@ -35,6 +35,16 @@ export function shopAt(k: number): Stop | null { let s = memoS.get(k); if (s ===
 export function nearestStop(z: number): Stop { const k = Math.round((z - 720) / 1750), a = stopAt(k); for (const j of [k - 1, k + 1]) { const b = stopAt(j); if (Math.abs(b.z - z) < Math.abs(a.z - z)) return b; } return a; }
 /** Whatever paved lot is closest, stop or shop. */
 export function nearestLot(z: number): Stop { const a = nearestStop(z), b = shopAt(z < a.z ? a.k - 1 : a.k); return b && Math.abs(b.z - z) < Math.abs(a.z - z) ? b : a; }
+// ---- places where a patrol car may be sitting, every mile and a half or so. Whether one is there is up to the police.
+const CHUNK = 256;
+/** d, yaw: where the middle of the car goes and which way it faces, against the road's heading. */
+export interface Trap { k: number; z: number; d: number; yaw: number; median: boolean }
+const memoT = new Map<number, Trap>();
+export function trapAt(k: number): Trap {
+  let t = memoT.get(k); if (t) return t; let z = 2900 + k * 2600 + (hash(k, 21) - 0.5) * 1100; const L = nearestLot(z); if (Math.abs(z - L.z) < 260) z = L.z + (z < L.z ? -260 : 260);
+  const signs = (q: number) => { const c = Math.floor(q / CHUNK), m = ((c % 9) + 9) % 9; return m % 3 === 2 && Math.abs(q - c * CHUNK - 100) < 14 || [0, 1].some((j) => Math.abs(stopAt(Math.round((q - 720) / 1750) + j).z - 420 - q) < 14); }; for (let i = 0; i < 6 && signs(z); i++) z += 30;
+  const median = hash(k, 22) < 0.4; memoT.set(k, t = { k, z, median, d: median ? 0 : -(OUTER + 2.7), yaw: median ? -1.05 : 0.2 }); return t; }
+export function nearestTrap(z: number): Trap { const k = Math.round((z - 2900) / 2600); return [trapAt(k - 1), trapAt(k), trapAt(k + 1)].reduce((a, b) => (Math.abs(b.z - z) < Math.abs(a.z - z) ? b : a)); }
 /** How far the paving reaches past the shoulder, dz metres from the middle of a stop. */
 export function lotEdge(dz: number) { const a = Math.abs(dz); return a < LOT.half ? LOT.depth : LOT.depth * (1 - smooth(0, 1, (a - LOT.half) / LOT.ramp)); }
 function lotBlend(d: number, ad: number, z: number) { if (ad < OUTER || ad > OUTER + LOT.depth + 34) return 0; const L = nearestLot(z); if (d * L.side < 0) return 0; const dz = Math.abs(z - L.z); if (dz > LOT.half + LOT.ramp + 50) return 0; return (1 - smooth(LOT.half + LOT.ramp, LOT.half + LOT.ramp + 50, dz)) * (1 - smooth(LOT.depth + 14, LOT.depth + 34, ad - OUTER)); }

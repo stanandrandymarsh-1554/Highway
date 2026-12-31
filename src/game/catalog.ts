@@ -28,7 +28,7 @@ const tidy = (v: number) => { const s = v < 1000 ? 10 : v < 10000 ? 50 : v < 100
 /** What a stolen car fetches in good shape. Dear cars are harder to shift, so they pay a smaller share. */
 export const streetPrice = (id: string) => tidy(1.6 * INFO[id].worth ** 0.8);
 /** Making it legally yours. */
-export const registerFee = (id: string) => tidy(streetPrice(id) * 1.4);
+export const registerFee = (id: string, cut = 0) => tidy(streetPrice(id) * 1.4 * (1 + cut));
 /** With papers it's worth more, but never more than stealing and registering cost you. */
 export const cleanPrice = (id: string) => tidy(streetPrice(id) * 1.6);
 export const money = (v: number) => (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
@@ -36,8 +36,11 @@ export const money = (v: number) => (v < 0 ? '−$' : '$') + Math.abs(Math.round
 /** How wrecked a car is, 0 to 1. */
 export function damageOf(c: Vehicle) { let d = Math.min(0.55, (c.shell?.absorbed ?? 0) / 260000) + (1 - c.power) * 0.25 + (c.leak > 0.05 ? 0.08 : 0) + (c.shell ? c.shell.off.size * 0.025 : 0); for (const w of c.wheels) d += w.gone ? 0.1 : w.flat ? 0.03 : Math.abs(w.toe) > 0.03 ? 0.03 : 0; return Math.min(0.9, d < 0.004 ? 0 : d); }
 /** parts: what the upgrades fitted to it add. */
-export const offerFor = (id: string, clean: boolean, damage: number, parts = 0) => tidy(((clean ? cleanPrice(id) : streetPrice(id)) + parts) * (1 - 0.9 * damage));
-export const repairBill = (id: string, damage: number) => (damage > 0 ? Math.max(20, tidy(streetPrice(id) * 0.35 * damage)) : 0);
+export const offerFor = (id: string, clean: boolean, damage: number, parts = 0, cut = 0) => tidy(((clean ? cleanPrice(id) : streetPrice(id)) + parts) * (1 - 0.9 * damage) * (1 - cut));
+/** What the buyer keeps on top for dealing with you while the police are after you, by how wanted you are. */
+export const CUT = [0, 0.2, 0.35, 0.5];
+/** Straightening a car out is free. A ruined engine isn't: this is what the next one costs. power: 1 is healthy, 0 is dead. */
+export const engineBill = (id: string, power: number) => (power < 0.6 ? Math.max(20, tidy(streetPrice(id) * 0.15 * (1 - power))) : 0);
 
 // ---- upgrades. Each is a flat amount plus a share of what the car sells for, so a hatchback is cheap to tune and a hypercar isn't.
 export type Slot = 'engine' | 'drive' | 'gearing' | 'tires' | 'aero' | 'weight' | 'springs' | 'diff';
