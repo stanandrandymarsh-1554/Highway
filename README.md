@@ -20,6 +20,7 @@ An endless desert highway with a full vehicle simulation, for iPhone (Home Scree
 - `src/game/catalog.ts` – what each car is, how common it is, and every price: stolen sale, registration, repairs, upgrades (`PARTS`). Change `worth` and the rest follows.
 - `src/game/race.ts`, `src/physics/pilot.ts` – chance street races. Rivals run on the same physics as the player; the pilot is the driver.
 - `src/game/police.ts`, `src/game/charges.ts` – the highway patrol: who gets reported for what, how pursuit cars and officers behave, and the fines. Patrol cars join traffic every few minutes at most, or wait at the places `trapAt` in `road.ts` picks; radar never catches you from behind.
+- `src/world/reflex.ts` – how other drivers take a fright: what counts as a danger, how long they take to react, which way out they choose, and how they steer through it. The car runs on full physics from the swerve until it is safely back in a lane (`evade` in `traffic.ts`).
 - `src/render`, `src/audio`, `src/ui` – car model, cameras, smoke and skid marks, engine sound, controls, garage.
 - `tools/prepare-car.mjs` – rebuilds `src/assets/car.glb` from the Khronos sample model.
 

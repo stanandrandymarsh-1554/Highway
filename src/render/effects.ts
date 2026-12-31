@@ -8,8 +8,8 @@ const MAX = 420, SEG = 1400, BITS = 260;
 /** Tyre smoke, sand plumes and skid marks. Everything is stored relative to the floating origin. */
 export class Effects {
   private pos = new Float32Array(MAX * 3); private dat = new Float32Array(MAX * 4); private vel = new Float32Array(MAX * 3); private life = new Float32Array(MAX); private max = new Float32Array(MAX); private kind = new Uint8Array(MAX);
-  private next = 0; private geo = new THREE.BufferGeometry(); private acc = [0, 0, 0, 0]; mat: THREE.ShaderMaterial;
-  private sp = new Float32Array(SEG * 4 * 3); private sa = new Float32Array(SEG * 4); private sgeo = new THREE.BufferGeometry(); private sn = 0; private last: ({ l: number[]; r: number[]; a: number } | null)[] = [null, null, null, null];
+  private next = 0; private geo = new THREE.BufferGeometry(); mat: THREE.ShaderMaterial;
+  private sp = new Float32Array(SEG * 4 * 3); private sa = new Float32Array(SEG * 4); private sgeo = new THREE.BufferGeometry(); private sn = 0; private trails = new WeakMap<Vehicle, { acc: number[]; last: ({ l: number[]; r: number[]; a: number } | null)[] }>();
 
   private bits!: THREE.InstancedMesh; private bp = new Float64Array(BITS * 3); private bv = new Float32Array(BITS * 3); private br = new Float32Array(BITS * 4); private bl = new Float32Array(BITS); private bs = new Float32Array(BITS * 3); private bn = 0; private steamT = 0;
   /** Broken glass, trim and paint thrown out of a crash. World positions; `vel` is the wreck's own motion. */
@@ -39,14 +39,15 @@ export class Effects {
     const sk = new THREE.Mesh(this.sgeo, sm); sk.frustumCulled = false; sk.renderOrder = 0; scene.add(sk);
   }
 
-  shift(dx: number, dz: number) { for (const a of [this.pos, this.sp]) for (let i = 0; i < a.length; i += 3) { a[i] -= dx; a[i + 2] -= dz; } this.last = [null, null, null, null]; this.sgeo.attributes.position.needsUpdate = true; }
+  shift(dx: number, dz: number) { for (const a of [this.pos, this.sp]) for (let i = 0; i < a.length; i += 3) { a[i] -= dx; a[i + 2] -= dz; } this.trails = new WeakMap(); this.sgeo.attributes.position.needsUpdate = true; }
 
   private emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, alpha: number, life: number, sand: number) {
     const i = this.next = (this.next + 1) % MAX; this.pos.set([x, y, z], i * 3); this.vel.set([vx, vy, vz], i * 3); this.dat.set([size, 0, sand, Math.random() * 6], i * 4); this.life[i] = this.max[i] = life; this.kind[i] = alpha * 255;
   }
 
-  update(car: Vehicle, dt: number, ox: number, oz: number) {
-    this.bitStep(dt, ox, oz);
+  /** What one car's tyres throw up and leave behind. */
+  private tyres(car: Vehicle, dt: number, ox: number, oz: number) {
+    let T = this.trails.get(car); if (!T) this.trails.set(car, T = { acc: [0, 0, 0, 0], last: [null, null, null, null] }); const { acc, last } = T;
     for (let i = 0; i < 4; i++) {
       const w = car.wheels[i], loose = w.g.loose > 0.3, v = Math.abs(w.vx), x = w.px - ox, z = w.pz - oz;
       let rate = 0, a = 0;
@@ -54,16 +55,19 @@ export class Effects {
         if (loose) { const p = Math.min(1, v / 22) + Math.min(1, w.slideSpeed / 8); rate = p * 34; a = 0.16 + 0.2 * Math.min(1, p); }
         else { const p = Math.min(1, Math.max(0, (w.slideSpeed - 1.6) / 6)) * Math.min(1.4, w.load / 4500) * (w.rho > 1.05 ? 1 : 0.2); rate = p * 46; a = p * 0.5; }
       }
-      this.acc[i] += rate * dt; while (this.acc[i] > 1) { this.acc[i]--; const r = () => Math.random() - 0.5, k = loose ? 0.3 : 0.22; this.emit(x + r() * 0.3, w.py + 0.12, z + r() * 0.4, car.vel[0] * k + r() * 1.2, 0.5 + Math.random() * 0.9, car.vel[2] * k + r() * 1.2, loose ? 0.7 : 0.45, a, loose ? 1.6 + Math.random() * 1.3 : 1.1 + Math.random(), loose ? 1 : 0); }
+      acc[i] += rate * dt; while (acc[i] > 1) { acc[i]--; const r = () => Math.random() - 0.5, k = loose ? 0.3 : 0.22; this.emit(x + r() * 0.3, w.py + 0.12, z + r() * 0.4, car.vel[0] * k + r() * 1.2, 0.5 + Math.random() * 0.9, car.vel[2] * k + r() * 1.2, loose ? 0.7 : 0.45, a, loose ? 1.6 + Math.random() * 1.3 : 1.1 + Math.random(), loose ? 1 : 0); }
       // skid marks
       const mark = w.contact ? loose ? Math.min(0.28, 0.1 + w.slideSpeed * 0.03) * (v > 0.5 ? 1 : 0) : Math.min(0.62, Math.max(0, w.rho - 0.92) * 0.45 * Math.min(1, w.slideSpeed / 1.5)) : 0;
       if (mark > 0.02 && v + w.slideSpeed > 0.6) {
-        const hw = 0.125, L = car.R, y = w.py + 0.008, l = [x + L[0] * hw, y + L[1] * hw, z + L[2] * hw], r = [x - L[0] * hw, y - L[1] * hw, z - L[2] * hw], p = this.last[i];
-        if (!p) this.last[i] = { l, r, a: 0 };
-        else if (Math.hypot(l[0] - p.l[0], l[2] - p.l[2]) > 0.22) { const s = this.sn = (this.sn + 1) % SEG; this.sp.set([...p.l, ...p.r, ...l, ...r], s * 12); this.sa.set([p.a, p.a, mark, mark], s * 4); this.last[i] = { l, r, a: mark };
+        const hw = 0.125, L = car.R, y = w.py + 0.008, l = [x + L[0] * hw, y + L[1] * hw, z + L[2] * hw], r = [x - L[0] * hw, y - L[1] * hw, z - L[2] * hw], p = last[i];
+        if (!p) last[i] = { l, r, a: 0 };
+        else if (Math.hypot(l[0] - p.l[0], l[2] - p.l[2]) > 0.22) { const s = this.sn = (this.sn + 1) % SEG; this.sp.set([...p.l, ...p.r, ...l, ...r], s * 12); this.sa.set([p.a, p.a, mark, mark], s * 4); last[i] = { l, r, a: mark };
           for (const [k, n] of [['position', 12], ['al', 4]] as const) { const at = this.sgeo.attributes[k] as THREE.BufferAttribute; at.addUpdateRange(s * n, n); at.needsUpdate = true; } }
-      } else this.last[i] = null;
-    }
+      } else last[i] = null;
+    } }
+  /** others: cars nearby that are sliding about on full physics too. */
+  update(car: Vehicle, dt: number, ox: number, oz: number, others: Vehicle[] = []) {
+    this.bitStep(dt, ox, oz); this.tyres(car, dt, ox, oz); for (const c of others) this.tyres(c, dt, ox, oz);
     for (let i = 0; i < MAX; i++) { if (this.life[i] <= 0) { this.dat[i * 4 + 1] = 0; continue; } this.life[i] -= dt; const t = 1 - this.life[i] / this.max[i], d = Math.exp(-dt * 1.4); this.vel[i * 3] = this.vel[i * 3] * d + 0.9 * dt; this.vel[i * 3 + 2] *= d; this.vel[i * 3 + 1] *= d;
       for (let k = 0; k < 3; k++) this.pos[i * 3 + k] += this.vel[i * 3 + k] * dt; this.dat[i * 4] += dt * (1.7 - t); this.dat[i * 4 + 1] = this.kind[i] / 255 * Math.min(1, t * 8) * (1 - t) * (1 - t); }
     this.geo.attributes.position.needsUpdate = true; this.geo.attributes.dat.needsUpdate = true;

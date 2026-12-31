@@ -9,12 +9,16 @@ import { randomCar, INFO } from '../game/catalog.ts';
 import { makeCar, conceptReady, type CarVisual } from '../cars/visual.ts';
 import { Walker, type Act } from '../cars/walker.ts';
 import type { Block } from '../cars/ragdoll.ts';
-import { centerX, headingAt, height, nearestStop, slopeX, LANES, LANE_W, OUTER, LANE_END, roadGround } from './road.ts';
+import { centerX, headingAt, height, nearestStop, slopeX, INNER, LANES, LANE_W, OUTER, LANE_END, roadGround } from './road.ts';
 import type { Yard, Post } from './shops.ts';
+import { choose, danger, Escape, mind, type Body, type Mind } from './reflex.ts';
 import { sitePoint, type Stops, type Site, type Seat, type Stall, type Box } from './stops.ts';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-type Mode = 'lane' | 'path' | 'parked' | 'wreck' | 'race';
+/** evade: jumping out of the way of something, on full physics. */
+type Mode = 'lane' | 'path' | 'parked' | 'wreck' | 'race' | 'evade';
+/** Cars from before stability control, some without anti-lock brakes either: these are the ones that spin. */
+const OLD: Record<string, [number, number]> = { hatch: [0, 0], muscle: [0, 0], cruiser: [0, 1], lark: [0, 1], dart: [0, 1], pickup: [0, 1], badlands: [0, 1] };
 interface Spread { x: number; z: number; yaw: number; hw: number; hl: number }
 interface PathPt { x: number; z: number; v: number }
 
@@ -22,6 +26,7 @@ let uid = 0;
 export class Npc {
   id: string; vis: CarVisual; hex: string; who = Math.floor(Math.random() * 60); mode: Mode = 'lane'; n = uid++; dir = 1; lane = 1; d = 0; vd = 0; x = 0; z = 0; yaw = 0; v = 28; v0 = 30; a = 0; vx = 0; vz = 0; w = 0; spin = 0; steer = 0;
   think = Math.random(); blink = 0; blinkT = 0; honk = 0; swerve = 0; timer = 0; pitch = 0; roll = 0; hazard = false; path: PathPt[] = []; pi = 0; rev = false; /** Squeezing past something close. */ tight = false; site: Site | null = null; stall: Stall | null = null; owner: Person | null = null; visit: Site | null = null; leaving = false; alarm = 0; dist = 0; abandoned = false; /** Just hit someone: brakes on. */ shock = 0; /** Police lights on. */ siren = false; /** The player's own record of this car, if they left it here. */ deed: unknown = null; /** What a racing driver is doing with the pedals and wheel. */ inp: Input | null = null; /** Speed to settle back to after a race. */ calm = 0; /** Full physics, created the first time something hits this car and kept for its dents. */ phys: Vehicle | null = null; live = false; posed = false; struck = false; since = 0; was: Mode = 'lane'; wasD = 0; dv = 0; out = false; roll4 = [0, 0, 0, 0]; hw: number; hl: number; cz: number; m: number;
+  /** How this driver takes a fright. */ mind: Mind = mind(); /** What has just frightened them, how long until they act on it, and how long since it was last a danger. */ fright: { o: object; t: number; gone: number } | null = null; look = Math.random() * 0.1; escape: Escape | null = null; /** Reaction time left before braking hard. */ foot = -1; /** Stopped on the shoulder to get over it. */ aside = false;
   /** Roof lights, if it's a police car. */ bar: LightBar | null = null; get cop() { return !!this.bar; }
   constructor(id: string, hex?: string) { this.id = id; this.vis = makeCar(id, false); const D = designOf(id); if (D?.police) { this.bar = new LightBar(D); this.vis.root.add(this.bar.root); this.who = 2000 + Math.floor(Math.random() * 60); } this.hex = hex ?? pick(D?.colors ?? ['#a31508', '#c79a06', '#0b2f77', '#d9d3c4']); this.vis.setPaint(this.hex); const s = this.vis.size; this.hw = s.W / 2; this.hl = s.L / 2; this.cz = s.fo - s.L / 2; this.m = CARS[id].mass; }
   /** Body centre (x, z refer to the front axle, like the model). */
@@ -44,7 +49,7 @@ export class Person {
     this.y = height(this.x, this.z) + (this.room ? 0.052 : 0.03); W.seat = this.seat?.seat ?? null; r.position.set(this.x - ox, this.y, this.z - oz); r.rotation.y = this.yaw; this.sp += (sp - this.sp) * Math.min(1, dt * 12); W.act = this.manual === null && !this.dodge && this.angry > 0 && sp < 0.3 ? 'angry' : this.manual === null && this.startled > 0 && sp < 0.3 ? 'startled' : this.act === 'phone' || sp < 0.2 || this.manual !== null ? this.act : 'none'; this.gone += dt; if (far < 60 || this.gone > 0.066) { W.pose(this.gone, this.sp); this.gone = 0; }
   }
 }
-export interface TrafficSound { horn(gain: number, pan: number, pitch: number): void; thud(): void; chime(slide: boolean, gain: number): void }
+export interface TrafficSound { horn(gain: number, pan: number, pitch: number): void; thud(): void; /** Tyres letting go nearby, 0 to 1. */ squeal(k: number): void; chime(slide: boolean, gain: number): void }
 
 export class Traffic {
   cars: Npc[] = []; people: Person[] = []; private scene: THREE.Scene; private stops: Stops; private snd: TrafficSound; private spawnT = 0; density = 1; /** Whether police cars turn up in ordinary traffic. */ patrols = true; /** Seconds until the next one may join it. */ patrolT = 120 + Math.random() * 180; /** Police cars with their sirens on, for traffic to get out of the way of. */ sirens: Npc[] = []; private t = 0; nearest = 1e9; /** Car buyers' lots: more things to bump into, and people who work there. */ yards = new Map<number, Yard>(); /** Drives cars that are racing. */ steerRace: (c: Npc, dt: number) => void = () => {}; /** The player while on foot. */ me: Person | null = null; onHit: (vx: number, vz: number) => void = () => {}; onRunOver: (p: Person) => void = () => {}; /** The player's car touched another one: closing speed, and whether the player drove into it. */ onSmash: (c: Npc, v: number, fault: boolean) => void = () => {}; private smashT = new WeakMap<Npc, number>(); onCaught: (p: Person) => void = () => {};
@@ -141,7 +146,7 @@ export class Traffic {
     const S = this.near; S.length = 0; for (const m of movers) { const x = m.e[0].x, z = m.e[0].z, L: Solid[] = []; props(x, z, 5, L); for (const st of this.stops.sites.values()) if (Math.abs(st.stop.z - z) < 170) for (const q of st.boxes) if (Math.hypot(q.x - x, q.z - z) < Math.hypot(q.hw, q.hl) + 6) L.push(q); for (const y of this.yards.values()) if (Math.abs(y.stop.z - z) < 170) for (const q of y.boxes) if (Math.hypot(q.x - x, q.z - z) < Math.hypot(q.hw, q.hl) + 6) L.push(q); for (const q of L) if (!S.includes(q)) S.push(q); } this.crash.solids = S; }
 
   /** What a car does with itself during and after a crash. */
-  private inputs = (p: Vehicle) => { const c = this.cars.find((q) => q.phys === p), o = this.box; if (c?.mode === 'race' && c.inp) return c.inp; o.throttle = 0; o.steer = 0; o.handbrake = 0; o.brake = !c ? 0 : c.was === 'parked' ? 0.35 : c.struck && c.since > 0.25 ? 1 : 0; return o; };
+  private inputs = (p: Vehicle) => { const c = this.cars.find((q) => q.phys === p), o = this.box; if ((c?.mode === 'race' || c?.mode === 'evade') && c.inp) return c.inp; o.throttle = 0; o.steer = 0; o.handbrake = 0; o.brake = !c ? 0 : c.was === 'parked' ? 0.35 : c.struck && c.since > 0.25 ? 1 : 0; return o; };
   drive1(inp: Input, car: Vehicle) { this.crash.step((c) => (c === car ? inp : this.inputs(c))); const mine = this.crash.hits.has(car); for (const c of this.cars) if (c.live && this.crash.hits.has(c.phys!)) { if (mine) this.bumped(c, car); if (!c.struck && c.mode !== 'race') { c.struck = true; c.dv = Math.hypot(...c.phys!.vel); } } }
   private bumped(c: Npc, car: Vehicle) { const last = this.smashT.get(c) ?? -9; if (this.t - last < 1.2) return; const q = c.phys!, dx = q.pos[0] - car.pos[0], dz = q.pos[2] - car.pos[2], r = Math.hypot(dx, dz) || 1; if (r > 7) return; this.smashT.set(c, this.t); const a = (car.vel[0] * dx + car.vel[2] * dz) / r, b = -(q.vel[0] * dx + q.vel[2] * dz) / r; this.onSmash(c, Math.hypot(car.vel[0] - q.vel[0], car.vel[2] - q.vel[2]), a > 1.5 && a > b); }
 
@@ -164,10 +169,10 @@ export class Traffic {
     for (const c of [...this.cars]) { const r = c.z - fz; if (c.mode === 'race' ? false : c.mode === 'parked' || c.mode === 'wreck' ? Math.abs(r) > 1400 : r > 1150 || r < -480) { if (c.owner) this.drop(c.owner); this.remove(c); } }
     for (const st of this.stops.sites.values()) if (!st.populated && Math.abs(st.stop.z - fz) < 1150) this.fillSite(st);
     for (const y of this.yards.values()) if (Math.abs(y.stop.z - fz) < 900 ) for (const w of y.crew) if (!w.who || !this.people.includes(w.who as Person)) { const p = new Person(w.v, null, this.scene); w.who = p; p.staff = true; p.act = w.act; p.post = w; p.x = w.x; p.z = w.z; p.yaw = p.face = w.yaw; this.people.push(p); }
-    this.nearest = 1e9;
+    this.nearest = 1e9; this.menace(car, playing);
 
     for (const c of this.cars) {
-      const dx = fx - c.x, dz = fz - c.z; c.dist = Math.hypot(dx, dz); if (c.mode === 'lane') this.drive(c, dt, pz, pd, pvz, pyaw, s.body.width, pL, car.speed, playing); else if (c.mode === 'path') this.follow(c, dt); else if (c.mode === 'wreck') this.crashed(c, dt); else if (c.mode === 'race') { this.trackRace(c, dt); if (!Number.isFinite(c.x + c.z + c.yaw)) { console.error('crash physics lost a racer'); this.remove(c); } else this.steerRace(c, dt); }
+      const dx = fx - c.x, dz = fz - c.z; c.dist = Math.hypot(dx, dz); if (c.mode === 'lane') this.drive(c, dt, pz, pd, pvz, pyaw, s.body.width, pL, car.speed, playing); else if (c.mode === 'path') this.follow(c, dt); else if (c.mode === 'wreck') this.crashed(c, dt); else if (c.mode === 'evade') this.evading(c, dt); else if (c.mode === 'race') { this.trackRace(c, dt); if (!Number.isFinite(c.x + c.z + c.yaw)) { console.error('crash physics lost a racer'); this.remove(c); } else this.steerRace(c, dt); }
       if (c.mode !== 'parked' && c.v > 8) this.nearest = Math.min(this.nearest, c.dist);
       if (c.honk > 0) { if (c.blinkT !== -1 && c.honk > 0.05 && c.alarm <= 0) { this.snd.horn(clamp(1 - c.dist / 90, 0, 1) * Math.min(1, c.honk * 2), clamp(-(dx * F[1] - dz * F[0]) / 20 * -1, -1, 1), 0.85 + (c.n % 7) * 0.05); } c.honk -= dt; }
       if (c.alarm > 0) { c.alarm -= dt; if ((this.t * 2.2 | 0) % 2 === 0) this.snd.horn(clamp(1 - c.dist / 90, 0, 1) * 0.7, 0, 1.15); }
@@ -183,7 +188,7 @@ export class Traffic {
   // ---- driving in a lane: car-following (IDM), lane choice, and reactions to the player
   private drive(c: Npc, dt: number, pz: number, pd: number, pvz: number, pyaw: number, pw: number, pL: number, pspeed: number, playing: boolean) {
     const dir = c.dir, u = c.z * dir, pu = pz * dir, pdr = pd * dir, cd = c.d * dir, onRoad = Math.abs(pd) < OUTER + 1;
-    const scan = (lat: number, wide: number) => { let gap = 1e9, vl = 0, back = 1e9, vb = 0, isP = false; for (const o of this.cars) { if (o === c || o.mode === 'parked' && !(o.cop && !o.stall) || o.dir !== dir && o.mode === 'lane') continue; const od = o.mode === 'lane' ? o.d * dir : (o.x - centerX(o.z)) * Math.cos(headingAt(o.z)) * dir; if (Math.abs(od - lat) > c.hw + o.hw + wide && !(o.mode === 'lane' && Math.abs(LANES[o.lane] - lat) < 1)) continue; const g = o.z * dir - u, len = c.hl + o.hl; if (g > 0) { if (g - len < gap) { gap = g - len; vl = o.vz * dir; isP = false; } } else if (-g - len < back) { back = -g - len; vb = o.vz * dir; } }
+    const scan = (lat: number, wide: number) => { let gap = 1e9, vl = 0, back = 1e9, vb = 0, isP = false; for (const o of this.cars) { if (o === c || o.mode === 'parked' && !(o.cop && !o.stall) || o.dir !== dir && o.mode === 'lane') continue; const od = o.mode === 'lane' ? o.d * dir : (o.x - centerX(o.z)) * Math.cos(headingAt(o.z)) * dir; if (Math.abs(od - lat) > c.hw + o.hw + wide && !(o.mode === 'lane' && !o.aside && Math.abs(LANES[o.lane] - lat) < 1)) continue; const g = o.z * dir - u, len = c.hl + o.hl; if (g > 0) { if (g - len < gap) { gap = g - len; vl = o.vz * dir; isP = false; } } else if (-g - len < back) { back = -g - len; vb = o.vz * dir; } }
       if (playing || onRoad) { const across = Math.abs(Math.sin(wrap(pyaw - c.yaw))), pwid = pw / 2 + across * pL * 0.4; if (onRoad && Math.abs(pdr - lat) < c.hw + pwid + wide) { const g = pu - u, len = c.hl + pL / 2; if (g > 0) { if (g - len < gap) { gap = g - len; vl = pvz * dir; isP = true; } } else if (-g - len < back) { back = -g - len; vb = pvz * dir; } } } const m = this.me; if (m && !m.inside) { const md = (m.x - centerX(m.z)) * Math.cos(headingAt(m.z)) * dir, g = m.z * dir - u - c.hl - 0.6; if (Math.abs(md - lat) < c.hw + 0.7 + wide && g > -1 && g < gap && Math.abs(md) < OUTER + 0.5) { gap = Math.max(g, 0.1); vl = 0; isP = true; } } return { gap, vl, back, vb, isP }; };
     const idm = (gap: number, vl: number) => { const g = Math.max(gap, 0.4), st = 2.2 + Math.max(0, c.v * 1.15 + c.v * (c.v - vl) / (2 * Math.sqrt(1.6 * 2.4))); return 1.6 * (1 - Math.pow(c.v / c.v0, 4) - (st / g) ** 2); };
     const here = scan(cd, 0.25); let a = idm(here.gap, here.vl); const target = LANES[c.lane];
@@ -196,9 +201,48 @@ export class Traffic {
       if (dir > 0 && !c.visit && c.lane === 2 && c.id !== 'concept' && !c.cop) for (const s of this.stops.sites.values()) { const r = s.stop.z - c.z; if (r > 240 && r < 420 && s.populated && (c.n * 7 + s.stop.k * 3) % 5 < 2) { c.visit = s; } } }
     // dodge a player drifting into them
     const side = Math.abs(pu - u) < c.hl + pL / 2 + 1.5, lat = pdr - cd, room = Math.abs(lat) - c.hw - pw / 2; let dodge = 0; if (playing && side && room < 0.75 && room > -0.5) { dodge = -Math.sign(lat) * (0.95 - room) * 1.3; if (c.honk <= 0 && room < 0.4) c.honk = 0.8; } c.swerve += (dodge - c.swerve) * Math.min(1, dt * 5);
+    if (here.isP && here.vl < -3) { const t = here.gap / Math.max(1, c.v - here.vl); a = t > 6 ? Math.max(a, -0.4) : Math.max(a, -1.5 - (6 - t) * 0.9); } // somebody coming the wrong way: slow down, don't just stop dead in front of them
+    if (c.dist < 280) { // nobody's foot is on the brake the instant something happens
+      if (a > -2.5) c.foot = -1; else if (a < -4.5 && c.foot < 0) c.foot = c.mind.delay * 0.6; if (c.foot > 0) { c.foot = Math.max(0, c.foot - dt); a = Math.max(a, -1.6); }
+      if (here.gap < 0.5 && c.v - here.vl > 1.5 && !here.isP && this.goLive(c)) { c.escape = new Escape(c.mind, cd, cd, true); return; } if (this.scared(c, dt)) return; }
+    if (c.aside) { if (c.shock <= 0.3) { const q = scan(LANES[c.lane], 0.3); if (q.back < 12 + Math.max(0, q.vb) * 3.2) c.shock = 0.5; else if (c.shock <= 0) { c.aside = c.hazard = false; c.blink = c.lane === 2 ? 1 : -1; c.blinkT = 3; } } }
     if (c.calm && c.v0 > c.calm) c.v0 = Math.max(c.calm, c.v0 - dt * 2.4); if (c.shock > 0) { c.shock -= dt; a = -8.5; } a = clamp(a, -8.5, 2.2); c.a += (a - c.a) * Math.min(1, dt * 8); c.v = Math.max(0, c.v + c.a * dt); const goal = target + clamp(c.swerve, -1.7, 1.7), maxV = Math.min(1.7, 0.1 + c.v * 0.12) * (Math.abs(c.swerve) > 0.2 ? 2 : 1), acc = clamp((goal - cd) * 1.7 - c.vd * 2.3, -2.6, 2.6); c.vd = clamp(c.vd + acc * dt, -maxV, maxV);
     const h = headingAt(c.z); c.d += c.vd * dt * dir; c.z += c.v * Math.cos(h) * dt * dir; c.steer = clamp(acc * 0.03, -0.1, 0.1); this.placeLane(c); if (c.blinkT > 0) c.blinkT -= dt; else if (c.blinkT > -1) c.blink = 0; if (c.visit) { c.blink = -1; const r = c.visit.stop.z - c.z; if (r < 192) { const s = c.visit, st = s.stalls.filter((q) => this.vacant(q)); if (c.lane === 2 && Math.abs(c.vd) < 0.4 && st.length && !this.cars.some((o) => o.site === s && o.mode === 'path' && o.timer > 4)) { c.stall = pick(st); c.stall.taken = c; c.site = s; c.path = smoothPath([{ x: c.x, z: c.z, v: c.v }, ...this.entry(s, c.stall, c.cz).filter((p) => p.z > c.z + 8)]); c.pi = 0; c.mode = 'path'; c.rev = false; c.leaving = false; } c.visit = null; } }
   }
+
+  // ---- fright: seeing it coming, getting out of the way, and what comes of it
+  /** Anything that might be about to hit somebody, and everything else there is to run into, in road coordinates. */
+  private threats: { o: object; d: number; z: number; vd: number; vz: number; hw: number; hl: number; bad: boolean; soft: boolean }[] = [];
+  private menace(car: Vehicle, playing: boolean) {
+    const L = this.threats; L.length = 0; const add = (o: object, x: number, z: number, vx: number, vz: number, yaw: number, hw: number, hl: number, bad: boolean, soft = false) => { const sl = slopeX(z), k = 1 / Math.sqrt(1 + sl * sl), a = yaw - Math.atan(sl), s = Math.abs(Math.sin(a)), q = Math.abs(Math.cos(a)); L.push({ o, d: (x - centerX(z)) * k, z, vd: (vx - sl * vz) * k, vz, hw: hw * q + hl * s, hl: hl * q + hw * s, bad, soft }); };
+    const h = this.hero!; if (playing || Math.hypot(h.vx, h.vz) > 1) add(car, h.x, h.z, h.vx, h.vz, h.yaw, h.hw, h.hl, true); const m = this.me; if (m && !m.inside && m.down <= 0) add(m, m.x, m.z, 0, 0, 0, 0.35, 0.35, true, true);
+    for (const c of this.cars) if (c.mode !== 'parked' && c.mode !== 'path') { const turned = Math.abs(Math.sin(c.yaw - headingAt(c.z))) > 0.35 || c.vz * c.dir < -3 || c.vz * c.d > 60; add(c, c.bx, c.bz, c.vx, c.vz, c.yaw, c.hw, c.hl, c.mode === 'wreck' || c.mode === 'evade' || c.mode === 'race' && turned); } }
+  private static seen(q: Traffic['threats'][number], dir: number): Body { return { s: q.z * dir, d: q.d * dir, vs: q.vz * dir, vd: q.vd * dir, hw: q.hw, hl: q.hl, soft: q.soft }; }
+  private body(c: Npc): Body { const sl = slopeX(c.z), k = 1 / Math.sqrt(1 + sl * sl); return { s: c.bz * c.dir, d: (c.bx - centerX(c.bz)) * k * c.dir, vs: c.vz * c.dir, vd: (c.vx - sl * c.vz) * k * c.dir, hw: c.hw, hl: c.hl }; }
+  /** The most pressing danger to one car, or null. */
+  private peril(c: Npc, me: Body) { let best = Infinity, b: { o: object; b: Body } | null = null; for (const q of this.threats) { if (!q.bad || q.o === c || Math.abs(q.z - c.z) > 260) continue; const o = Traffic.seen(q, c.dir), t = danger(me, o, c.mind.mirrors); if (t < best) { best = t; b = { o: q.o, b: o }; } } return b; }
+  private around(c: Npc, not: object | null) { return this.threats.filter((q) => q.o !== c && q.o !== not && Math.abs(q.z - c.z) < 120).map((q) => Traffic.seen(q, c.dir)); }
+  /** From rails to full physics, at exactly the speed and place it had. */
+  private goLive(c: Npc) {
+    if (this.cars.reduce((n, o) => n + (o.live && o.mode !== 'race' ? 1 : 0), 0) >= 6) return false; const [esc, abs] = OLD[c.id] ?? [1, 1], set = { ...STOCK, esc, abs }; let p = c.phys; if (!p) { p = c.phys = new Vehicle(roadGround, buildSpec(c.id, set), set); giveShell(p, c.id); } else p.setup = set; const a = p.spec.cgToFront;
+    p.place(c.x - Math.sin(c.yaw) * a, c.z - Math.cos(c.yaw) * a, c.yaw, c.v); p.vel[0] = c.vx; p.vel[2] = c.vz; c.mode = 'evade'; c.was = 'lane'; c.live = c.posed = true; c.struck = false; c.visit = null; c.fright = null; c.foot = -1; c.aside = false; c.shock = 0; c.swerve = 0; p.shell!.awake = false; c.inp = { throttle: 0, brake: 0, steer: 0, handbrake: 0 }; this.crash.cars.push(p); return true; }
+  /** Notice, take a moment, then act. True once the car is out of its lane's hands. */
+  private scared(c: Npc, dt: number) {
+    const f = c.fright; if (f) f.t -= dt; if ((c.look -= dt) > 0) return false; c.look = 0.07; const me = this.body(c), p = this.peril(c, me); if (!p) { if (f && (f.gone += 0.07) > 0.3) c.fright = null; return false; }
+    if (!f || f.o !== p.o) { c.fright = { o: p.o, t: c.mind.delay * (Math.abs(p.b.s - me.s) < p.b.hl + me.hl ? 0.6 : 1), gone: 0 }; /* right beside you is hard to miss */ return false; } f.gone = 0; if (f.t > 0) return false; const w = choose(me, p.b, this.around(c, p.o), c.mind); if (!this.goLive(c)) return false; if (c.honk <= 0 && Math.random() < 0.65) c.honk = 0.5 + Math.random() * 0.9; c.escape = new Escape(c.mind, w.d, me.d, w.doomed); return true; }
+  private evading(c: Npc, dt: number) {
+    this.trackRace(c, dt); const p = c.phys!, E = c.escape!; if (!Number.isFinite(c.x + c.z + c.yaw)) { console.error('crash physics lost a car'); this.remove(c); return; }
+    const wreck = () => { c.inp = null; c.escape = null; c.mode = 'wreck'; c.struck = true; c.since = 0.3; c.timer = 0; c.hazard = true; }; if (c.struck) { wreck(); return; }
+    const me = this.body(c), h = headingAt(c.z + c.vz * 0.3) + (c.dir > 0 ? 0 : Math.PI), psi = wrap(c.yaw - h), v = Math.hypot(c.vx, c.vz), chi = v > 3 ? wrap(Math.atan2(c.vx, c.vz) - h) : psi, near = E.phase === 'dodge' ? this.peril(c, me) ?? this.worry(c, me) : null; if (E.phase !== 'dodge' && (c.look -= dt) <= 0) { c.look = 0.1; const q = this.peril(c, me); if (q && E.t > 1.5 && Math.abs(psi) < 0.5) { const w = choose(me, q.b, this.around(c, q.o), c.mind); c.escape = new Escape(c.mind, w.d, me.d, w.doomed); return; } }
+    c.inp = E.update(p, { me, psi, chi, v }, near ? near.b : null, this.around(c, near ? near.o : null), dt); const slide = p.wheels.reduce((a, w) => (w.contact && w.g.loose < 0.3 ? Math.max(a, clamp((w.rho - 0.85) * 1.4, 0, 1) * clamp(w.slideSpeed / 4, 0, 1)) : a), 0); if (slide > 0.05) this.snd.squeal(slide * clamp(1 - c.dist / 130, 0, 1) ** 1.5);
+    const sound = p.R[4] > 0.9 && p.power > 0.5 && p.wheels.every((w) => !w.flat && !w.gone && Math.abs(w.toe) < 0.06), road = me.d < -INNER - 0.6 && me.d > -LANE_END - 0.4, calm = Math.abs(psi) < 0.09 && Math.abs(chi - psi) < 0.03 && Math.abs(p.w[1]) < 0.12;
+    if (p.R[4] < 0.5 || p.power < 0.1 || E.t > 30 || E.still > 0.6 && (!sound || Math.abs(psi) > 0.7 || me.d > 1 || E.still > 9) || E.phase !== 'dodge' && Math.abs(psi) > 1.9 && v < 4) { wreck(); return; } if (E.phase === 'dodge' || !sound) return;
+    const rail = (lane: number) => { this.park0(c); c.posed = false; c.inp = null; c.escape = null; c.mode = 'lane'; c.d = me.d * c.dir; c.vd = v > 3 ? me.vd : 0; c.a = 0; c.lane = lane; c.think = 1.5; c.hazard = false; };
+    if (E.worst > 0.16 || E.shook) { // that was a close one: pull over for a bit
+      if (me.d < -LANE_END + 0.6 && me.d > -OUTER + 0.2 && Math.abs(psi) < 0.09 && v < 2.5) { rail(2); c.v = 0; c.vd = 0; c.aside = c.hazard = true; c.shock = 3 + Math.random() * 6; return; } E.pull = me.d < -INNER - 4; }
+    if (road && calm && v > 5 && !E.pull) rail(clamp(Math.round((-me.d - 10.05) / LANE_W), 0, 2)); }
+  /** Still dodging: what it was that started this, even if it no longer looks like hitting. */
+  private worry(c: Npc, me: Body) { let b: { o: object; b: Body } | null = null, r = 45; for (const q of this.threats) if (q.bad && q.o !== c) { const o = Traffic.seen(q, c.dir), g = o.s - me.s; if (g > -me.hl - o.hl && g < r && o.vs < me.vs) { r = g; b = { o: q.o, b: o }; } } return b; }
 
   /** Cars being tidied away after this step. */ private gone: Npc[] = [];
   /** The player's car, whether they're in it or not. */
@@ -280,7 +324,7 @@ export class Traffic {
   render(dt: number, ox: number, oz: number, car: Vehicle, cam: THREE.Camera) {
     const on = (this.t * 1.5 % 1) < 0.55 ? 1.6 : 0;
     for (const c of this.cars) { const v = c.vis, S = v.size, s = Math.sin(c.yaw), k = Math.cos(c.yaw), dist = Math.hypot(c.x - ox - cam.position.x, c.z - oz - cam.position.z); v.root.visible = dist < 1250; const near = dist < 95; v.near(near); v.close?.(dist < 30); if (c.bar) c.bar.set(c.siren, this.t + c.n * 0.13, dist);
-      if (c.phys && c.posed) { poseCar(v, c.phys, ox, oz, c.roll4); v.lamps(c.mode === 'wreck' && c.live ? 1.7 : c.mode === 'race' ? ((c.inp?.brake ?? 0) > 0.05 ? 1.7 : 0.22) : 0.1, c.mode === 'race' ? 1 : 0, c.hazard || c.alarm > 0 ? (on ? 100 : 0) : 0); continue; } if (c.phys?.shell?.absorbed) v.bend(c.phys);
+      if (c.phys && c.posed) { poseCar(v, c.phys, ox, oz, c.roll4); v.lamps(c.mode === 'wreck' && c.live ? 1.7 : c.mode === 'race' || c.mode === 'evade' ? ((c.inp?.brake ?? 0) > 0.05 ? 1.7 : 0.22) : 0.1, c.mode === 'race' || c.mode === 'evade' ? 1 : 0, c.hazard || c.alarm > 0 ? (on ? 100 : 0) : 0); continue; } if (c.phys?.shell?.absorbed) v.bend(c.phys);
       const hF = height(c.x, c.z), hR = height(c.x - s * S.wb, c.z - k * S.wb); c.pitch += ((c.mode === 'parked' ? 0 : clamp(c.a * 0.0045, -0.03, 0.02)) - c.pitch) * Math.min(1, dt * 7); const latA = c.mode === 'lane' ? c.steer * 6 : 0; c.roll += (clamp(latA * 0.02, -0.04, 0.04) - c.roll) * Math.min(1, dt * 5); let cross = 0; if (near) cross = (height(c.x + k * 0.8, c.z - s * 0.8) - height(c.x - k * 0.8, c.z + s * 0.8)) / 1.6;
       const { m, f, l, u } = this.g; f.set(s, (hF - hR) / S.wb + c.pitch, k).normalize(); l.set(k, cross + c.roll, -s); u.crossVectors(f, l).normalize(); l.crossVectors(u, f); m.makeBasis(l, u, f); v.root.quaternion.setFromRotationMatrix(m); v.root.position.set(c.x - ox, hF + 0.02 - c.pitch * S.wb * 0.5, c.z - oz);
       const brake = c.mode === 'parked' ? 0 : c.a < -0.7 || c.v < 0.2 ? 1.7 : 0.22; v.lamps(brake, c.mode === 'parked' ? 0 : 0.7, c.hazard || c.alarm > 0 ? (on ? 100 : 0) : c.blink * on);
