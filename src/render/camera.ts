@@ -5,9 +5,9 @@ import { height } from '../world/road.ts';
 export const VIEWS = ['Chase', 'Far', 'Hood', 'Cockpit'] as const;
 export class CameraRig {
   cam = new THREE.PerspectiveCamera(55, 1, 0.12, 24000); view = 0; orbit = false; side = 0; orbitA = 2.5; orbitE = 0.1; orbitR = 6.2;
-  size = { L: 4.1, W: 1.7, H: 1.35, fo: 0.8, wb: 2.6, R: 0.3 }; eye: [number, number, number] = [0, 1, -1.5]; person: { x: number; y: number; z: number; yaw: number; moving: boolean; work: number } | null = null; /** Where the walking camera looks; walking is relative to it. */ walkYaw = 0; private walkE = 0.12; private dist = 3.4; solids: { x: number; z: number; yaw: number; hw: number; hl: number }[] = [];
+  size = { L: 4.1, W: 1.7, H: 1.35, fo: 0.8, wb: 2.6, R: 0.3 }; eye: [number, number, number] = [0, 1, -1.5]; person: { x: number; y: number; z: number; yaw: number; moving: boolean; work: number } | null = null; /** Where the walking camera looks; walking is relative to it. */ walkYaw = 0; private walkE = 0.12; private dist = 3.4; solids: { x: number; z: number; yaw: number; hw: number; hl: number }[] = []; /** Ceiling height when indoors. */ roof = Infinity;
   /** Free look on top of whichever view is active; drifts back once you let go and drive on. */
-  lookA = 0; lookE = 0; held = false; private idle = 0;
+  lookA = 0; lookE = 0; /** Shaken by a crash, 0 to 1. */ jolt = 0; held = false; private idle = 0;
   drag(dx: number, dy: number) { if (this.person) { this.walkYaw -= dx; this.walkE = Math.max(-0.35, Math.min(1.0, this.walkE + dy)); this.idle = 0; return; } this.lookA -= dx; this.lookA = Math.atan2(Math.sin(this.lookA), Math.cos(this.lookA)); this.lookE = Math.max(-0.7, Math.min(1.1, this.lookE + dy)); this.idle = 0; }
   private yaw = 0; private pitch = 0; private g = new THREE.Vector3(); private y = 0; private init = false; private t = 0; private look = 0;
   reset() { this.init = false; }
@@ -24,9 +24,9 @@ export class CameraRig {
     const la = this.lookA, le = this.lookE;
     if (this.person) { // over the shoulder on foot
       const m = this.person; if (m.moving && this.idle > 1.2) { const d = Math.atan2(Math.sin(m.yaw - this.walkYaw), Math.cos(m.yaw - this.walkYaw)); if (Math.abs(d) < 2.3) this.walkYaw += d * (1 - Math.exp(-dt * 0.9)); }
-      const a = this.walkYaw, el = this.walkE, sh = m.work ? 0 : 0.38, tx = m.x - Math.cos(a) * sh, tz = m.z + Math.sin(a) * sh, ty = m.y + (m.work === 1 ? 1.15 : 1.5), want = m.work === 2 ? 5.2 : m.work ? 2.6 : portrait ? 4.2 : 3.3; let D = want;
-      for (let i = 1; i <= 10; i++) { const q = want * i / 10, x = tx - Math.sin(a) * q * Math.cos(el) + ox, z = tz - Math.cos(a) * q * Math.cos(el) + oz; if (this.solids.some((b) => { const s = Math.sin(b.yaw), k = Math.cos(b.yaw), u = (x - b.x) * k - (z - b.z) * s, w = (x - b.x) * s + (z - b.z) * k; return Math.abs(u) < b.hw + 0.25 && Math.abs(w) < b.hl + 0.25; })) { D = Math.max(0.7, q - want / 10); break; } }
-      this.dist = D < this.dist ? D : this.dist + (D - this.dist) * (1 - Math.exp(-dt * 4)); D = this.dist; c.position.set(tx - Math.sin(a) * D * Math.cos(el), ty + Math.sin(el) * D, tz - Math.cos(a) * D * Math.cos(el)); c.position.y = Math.max(c.position.y, height(c.position.x + ox, c.position.z + oz) + 0.25); c.up.set(0, 1, 0); c.lookAt(tx, ty, tz); const fv = portrait ? 66 : 54; if (Math.abs(c.fov - fv) > 0.1) { c.fov = fv; c.updateProjectionMatrix(); } return; }
+      const a = this.walkYaw, el = this.walkE, sh = m.work ? 0 : 0.38, tx = m.x - Math.cos(a) * sh, tz = m.z + Math.sin(a) * sh, ty = m.y + (m.work === 1 ? 1.15 : 1.5), want = m.work === 2 ? 5.2 : m.work ? 2.6 : this.roof < 1e6 ? (portrait ? 2.9 : 2.5) : portrait ? 4.2 : 3.3; let D = want;
+      for (let i = 1; i <= 10; i++) { const q = want * i / 10, x = tx - Math.sin(a) * q * Math.cos(el) + ox, z = tz - Math.cos(a) * q * Math.cos(el) + oz; if (this.solids.some((b) => { const s = Math.sin(b.yaw), k = Math.cos(b.yaw), u = (x - b.x) * k - (z - b.z) * s, w = (x - b.x) * s + (z - b.z) * k; return Math.abs(u) < b.hw + 0.2 && Math.abs(w) < b.hl + 0.2; })) { D = Math.max(0.7, q - want / 10); break; } }
+      this.dist = D < this.dist ? D : this.dist + (D - this.dist) * (1 - Math.exp(-dt * 4)); D = this.dist; c.position.set(tx - Math.sin(a) * D * Math.cos(el), ty + Math.sin(el) * D, tz - Math.cos(a) * D * Math.cos(el)); c.position.y = Math.max(c.position.y, height(c.position.x + ox, c.position.z + oz) + 0.25); c.position.y = Math.min(c.position.y, this.roof); c.up.set(0, 1, 0); c.lookAt(tx, ty, tz); const fv = portrait ? 66 : 54; if (Math.abs(c.fov - fv) > 0.1) { c.fov = fv; c.updateProjectionMatrix(); } return; }
     if (this.orbit) {
       const r = this.orbitR * (0.42 + this.size.L * 0.135) * (portrait ? 1.55 : 1), a = this.orbitA + Math.atan2(F.x, F.z), y = Math.sin(this.orbitE) * r; c.position.set(P.x + Math.sin(a) * Math.cos(this.orbitE) * r, P.y + y, P.z + Math.cos(a) * Math.cos(this.orbitE) * r);
       c.position.y = Math.max(c.position.y, height(c.position.x + ox, c.position.z + oz) + 0.3); c.up.set(0, 1, 0);
@@ -44,7 +44,7 @@ export class CameraRig {
       c.position.copy(P).addScaledVector(L, e[0]).addScaledVector(U, e[1] - h - bob).addScaledVector(F, e[2] + off);
       const dir = F.clone().multiplyScalar(Math.cos(this.look + la)).addScaledVector(L, Math.sin(this.look + la)).addScaledVector(U, (cock ? -0.06 : -0.05) - Math.tan(Math.max(-0.6, Math.min(0.6, le)))); c.up.copy(U).lerp(new THREE.Vector3(0, 1, 0), cock ? 0.35 : 0).normalize(); c.lookAt(c.position.clone().add(dir)); fov = (cock ? 62 : 56) + 12 * Math.min(1, v / 75);
     }
-    const sh = this.orbit ? 0 : Math.min(1, v / 85) ** 2 * 0.0035 + scrape * 0.03 + (car.wheels[0].g.loose > 0.3 ? Math.min(1, v / 25) * 0.008 : 0);
+    this.jolt *= Math.exp(-dt * 4.5); const sh = this.orbit ? 0 : this.jolt * 0.05 + Math.min(1, v / 85) ** 2 * 0.0035 + scrape * 0.03 + (car.wheels[0].g.loose > 0.3 ? Math.min(1, v / 25) * 0.008 : 0);
     if (sh > 0) { const t = this.t; c.rotateX(sh * (Math.sin(t * 61) + Math.sin(t * 37)) * 0.5); c.rotateY(sh * (Math.sin(t * 53 + 1) + Math.sin(t * 29)) * 0.35); }
     if (portrait) fov = Math.min(88, fov * 1.32);
     if (Math.abs(c.fov - fov) > 0.02) { c.fov += (fov - c.fov) * Math.min(1, dt * 5); c.updateProjectionMatrix(); }

@@ -22,6 +22,12 @@ export class Driver {
       const slide = clamp((Math.abs(car.beta) - 0.035) / 0.07, 0, 1);
       st += fb * this.counter * slide * (car.beta * car.w[1] < 0 ? 1 : 0.4);
     }
+    // A hand on the wheel feels it go light when the front tyres reach their limit and stops winding on lock.
+    // Turning further than that only makes the front slide wide, so hold the tyres just past their peak.
+    if (car.speed > 4) {
+      const way = car.beta + car.w[1] * s.cgToFront / car.speed, most = s.tireF.slipPeakY * 1.05;
+      if (p.steer > 0) st = Math.min(st, Math.max(way, -0.1) + most); else if (p.steer < 0) st = Math.max(st, Math.min(way, 0.1) - most);
+    }
     o.steer = clamp(st, -s.steerLock, s.steerLock);
     o.handbrake = p.handbrake;
     // automatic: brake pedal held at a standstill selects reverse, gas selects drive

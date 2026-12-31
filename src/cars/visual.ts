@@ -8,6 +8,8 @@ import { buildAtlas, buildGeometry, carMaterials, type Atlas, type CarGeo, type 
 import { wheelGeometry, wheelMaterials } from './wheels.ts';
 import { driver, personMat } from './person.ts';
 import { seated } from './walker.ts';
+import { Dents } from './dents.ts';
+import type { Vehicle } from '../physics/vehicle.ts';
 
 let blobMat: THREE.Material | null = null; const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 /** Soft occlusion under a car; unit size, scale it to fit. */
@@ -19,25 +21,27 @@ export function contactShadow() {
 export interface CarVisual {
   root: THREE.Group; id: string; eye: [number, number, number]; door: [number, number]; size: { L: number; W: number; H: number; fo: number; wb: number; R: number };
   setPaint(hex: string): void; lamps(brake: number, head: number, left: number): void; setDriver(v: number | null): void; look(yaw: number): void; close?(on: boolean): void; near(on: boolean): void; cockpit(on: boolean): void;
+  /** Follow the crash structure of this car's physics; null puts the metal straight again. */ bend(car: Vehicle | null): void; lean?: THREE.Vector3;
   wheel(i: number, y: number, steer: number, spin: number): void; steering(a: number): void; dispose(): void;
 }
 let env: THREE.Texture | null = null; export const setCarEnv = (t: THREE.Texture) => { env = t; };
 const geos = new Map<string, CarGeo>(), atlases = new Map<string, Atlas>(), wheels4 = new Map<string, THREE.BufferGeometry>();
 
 export class ProcCar implements CarVisual {
+  private dents: Dents | null = null; private body: THREE.Mesh; private g: CarGeo; private blob: THREE.Object3D | null = null; private rimBase: THREE.Group; private half: number;
   root = new THREE.Group(); id: string; eye: [number, number, number]; door: [number, number]; size; private m: CarMats; private hubs: THREE.Mesh[] = []; private far: THREE.Mesh; private cabin: THREE.Mesh; private drv: ReturnType<typeof driver> | null = null; private seat: [number, number, number]; private rim: THREE.Mesh; private own: Atlas | null = null; private glass: THREE.Mesh; private hideDriver = false; private isNear = true;
   constructor(id: string, player: boolean) {
     const d = designOf(id)!; this.id = id; this.size = { L: d.L, W: d.W, H: d.H, fo: d.fo, wb: d.wb, R: d.R };
-    const k = id + (player ? 1 : 0); let g = geos.get(k); if (!g) { g = buildGeometry(d, player ? 1 : 0.62); geos.set(k, g); }
+    this.half = d.track / 2; const k = id + (player ? 1 : 0); let g = geos.get(k); if (!g) { g = buildGeometry(d, player ? 1 : 0.62); geos.set(k, g); }
     let a: Atlas; if (player) a = this.own = buildAtlas(d, 2048); else { a = atlases.get(id)!; if (!a) { a = buildAtlas(d, 1024); atlases.set(id, a); } }
-    this.m = carMaterials(a, env, player, d.tint); const body = new THREE.Mesh(g.body, this.m.body); body.castShadow = body.receiveShadow = true; this.cabin = new THREE.Mesh(g.cabin, this.m.cabin); this.glass = new THREE.Mesh(g.glass, this.m.glass); this.glass.renderOrder = 3; this.root.add(body, this.cabin, this.glass);
+    this.m = carMaterials(a, env, player, d.tint); const body = new THREE.Mesh(g.body, this.m.body); body.castShadow = body.receiveShadow = true; this.body = body; this.g = g; this.cabin = new THREE.Mesh(g.cabin, this.m.cabin); this.glass = new THREE.Mesh(g.glass, this.m.glass); this.glass.renderOrder = 3; this.root.add(body, this.cabin, this.glass);
     this.eye = g.eye; this.seat = g.seat; this.door = [d.W / 2 + 0.55, g.seat[2] + 0.1];
     const wg = wheelGeometry(d), wm = wheelMaterials(env); let w4 = wheels4.get(id); if (!w4) { const all: THREE.BufferGeometry[] = [[], []].map((_, m) => { const gr = wg.groups[m], parts: THREE.BufferGeometry[] = []; for (const z of [0, -d.wb]) for (const s of [1, -1]) { const q = wg.clone(); q.setIndex(Array.from(wg.index!.array).slice(gr.start, gr.start + gr.count)); q.clearGroups(); if (s < 0) q.rotateY(Math.PI); q.translate(s * d.track / 2, d.R, z); parts.push(q); } return mergeGeometries(parts)!; }); w4 = mergeGeometries(all, true)!; wheels4.set(id, w4); }
-    if (!player) { const b = contactShadow(); b.scale.set(d.W * 1.42, 1, d.L * 1.24); b.position.set(0, 0.03, d.fo - d.L / 2); this.root.add(b); }
+    if (!player) { const b = contactShadow(); b.scale.set(d.W * 1.42, 1, d.L * 1.24); b.position.set(0, 0.03, d.fo - d.L / 2); this.root.add(b); this.blob = b; }
     this.far = new THREE.Mesh(w4, wm); this.root.add(this.far); this.far.visible = false;
     for (let i = 0; i < 4; i++) { const h = new THREE.Mesh(wg, wm); h.castShadow = true; h.rotation.order = 'YXZ'; h.position.set((i % 2 ? -1 : 1) * d.track / 2, d.R, i < 2 ? 0 : -d.wb); this.hubs.push(h); this.root.add(h); }
     // steering wheel
-    const r = new THREE.TorusGeometry(0.18, 0.014, 10, 40), sp = [new THREE.BoxGeometry(0.34, 0.035, 0.015), new THREE.BoxGeometry(0.035, 0.18, 0.015).translate(0, -0.09, 0), new THREE.CylinderGeometry(0.055, 0.055, 0.03, 16).rotateX(Math.PI / 2)]; const sg = mergeGeometries([r, ...sp].map((q) => { q.deleteAttribute('uv'); return q; }))!; const n = sg.attributes.position.count; sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.02), 3)); this.rim = new THREE.Mesh(sg, personMat); const h = new THREE.Group(); h.position.set(...g.wheelAt); h.rotation.x = 0.42; h.add(this.rim); this.root.add(h);
+    const r = new THREE.TorusGeometry(0.18, 0.014, 10, 40), sp = [new THREE.BoxGeometry(0.34, 0.035, 0.015), new THREE.BoxGeometry(0.035, 0.18, 0.015).translate(0, -0.09, 0), new THREE.CylinderGeometry(0.055, 0.055, 0.03, 16).rotateX(Math.PI / 2)]; const sg = mergeGeometries([r, ...sp].map((q) => { q.deleteAttribute('uv'); return q; }))!; const n = sg.attributes.position.count; sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.02), 3)); this.rim = new THREE.Mesh(sg, personMat); const h = new THREE.Group(); h.position.set(...g.wheelAt); h.rotation.x = 0.42; h.add(this.rim); this.root.add(h); this.rimBase = h;
   }
   setPaint(hex: string) { this.m.paint.set(hex); }
   lamps(b: number, h: number, t: number) { this.m.lamps.set(b, h, t); } // t: + left, - right, 100 both
@@ -48,11 +52,17 @@ export class ProcCar implements CarVisual {
   /** Swap in the detailed driver. */
   close(on: boolean) { if (on !== this.isClose) { this.isClose = on; this.applyDriver(); } }
   look(yaw: number) { yaw = Math.max(-1.2, Math.min(1.2, yaw)); if (this.drv) this.drv.head.rotation.y = yaw; if (this.real) this.real.head.rotation.y = yaw; }
-  near(on: boolean) { if (on === this.isNear) return; this.isNear = on; this.cabin.visible = on; this.far.visible = !on; for (const h of this.hubs) h.visible = on; this.rim.visible = on; this.applyDriver(); }
+  near(on: boolean) { if (on === this.isNear) return; this.isNear = on; this.cabin.visible = on; this.far.visible = !on && !this.dents; for (const h of this.hubs) h.visible = on || !!this.dents; this.rim.visible = on; this.applyDriver(); }
+  bend(car: Vehicle | null) {
+    const d = designOf(this.id)!; if (!car?.shell) { if (!this.dents) return; this.dents.dispose(); this.dents = null; for (const [m, q] of [[this.body, this.g.body], [this.glass, this.g.glass], [this.cabin, this.g.cabin]] as const) { m.geometry = q; m.frustumCulled = true; } this.hubs.forEach((h, i) => h.position.set((i % 2 ? -1 : 1) * this.half, d.R, i < 2 ? 0 : -d.wb)); this.rimBase.position.set(...this.g.wheelAt); this.lean.set(0, 0, 0); if (this.blob) this.blob.visible = true; return; }
+    const s = car.shell; if (this.dents?.shell !== s) { if (!this.dents && !s.absorbed) return; this.dents?.dispose(); let f = geos.get(this.id + 1); if (!f) { f = buildGeometry(d, 1); geos.set(this.id + 1, f); } this.body.geometry = f.body; this.glass.geometry = f.glass; this.cabin.geometry = f.cabin; this.dents = new Dents(this.root, [this.body, this.glass, this.cabin], s, car.spec.cgHeight, car.spec.cgToFront); }
+    if (this.dents.update()) { const o = { x: 0, y: 0, z: 0 }, at = (p: number[]) => s.offset(p[0], p[1] - car.spec.cgHeight, p[2] + car.spec.cgToFront, o); at(this.g.wheelAt); this.rimBase.position.set(this.g.wheelAt[0] + o.x, this.g.wheelAt[1] + o.y, this.g.wheelAt[2] + o.z); at([this.seat[0], this.seat[1] + 0.2, this.seat[2] - 0.2]); this.lean.set(o.x, o.y, o.z); for (const q of [this.drv, this.real]) if (q) q.group.position.set(this.seat[0] + o.x, this.seat[1] + o.y, this.seat[2] + o.z - (q === this.real ? 0.1 : 0)); this.hubs.forEach((h, i) => { h.position.x = (i % 2 ? -1 : 1) * this.half + car.wheels[i].ox; h.position.z = (i < 2 ? 0 : -d.wb) + car.wheels[i].oz; }); }
+    if (this.blob) this.blob.visible = car.R[4] > 0.8; if (this.far.visible) { this.far.visible = false; for (const h of this.hubs) h.visible = true; } }
+  /** How far the driver's seat has been pushed. */ lean = new THREE.Vector3();
   cockpit(on: boolean) { this.hideDriver = on; this.applyDriver(); this.glass.visible = !on; }
   wheel(i: number, y: number, st: number, spin: number) { const h = this.hubs[i]; h.position.y = y; h.rotation.y = st + (i % 2 ? Math.PI : 0); h.rotation.x = i % 2 ? -spin : spin; }
   steering(a: number) { this.rim.rotation.z = -a; }
-  dispose() { this.m.body.dispose(); this.m.glass.dispose(); this.m.cabin.dispose(); if (this.own) for (const t of [this.own.map, this.own.mask, this.own.lamp]) t.dispose(); }
+  dispose() { this.dents?.dispose(); this.m.body.dispose(); this.m.glass.dispose(); this.m.cabin.dispose(); if (this.own) for (const t of [this.own.map, this.own.mask, this.own.lamp]) t.dispose(); }
 }
 
 // ---- the concept supercar, a detailed scanned-in model that is only loaded when needed
@@ -67,13 +77,18 @@ export function loadConcept() {
 }
 const NARROW = 0.88; // the source model is 2.2 m wide; real supercars are under 2
 export class ConceptCar implements CarVisual {
+  private dents: Dents | null = null; private flatG: [THREE.Mesh, THREE.BufferGeometry][] = []; private shellOf!: THREE.Object3D;
   root = new THREE.Group(); id = 'concept'; eye: [number, number, number] = [0, 0.99, 0.42 - 1.486]; door: [number, number] = [1.5, -1.1]; size = { L: 4.37, W: 1.95, H: 1.15, fo: 0.9, wb: 2.8, R: 0.384 };
   private hubs: THREE.Group[] = []; private spins: THREE.Group[] = []; private at: THREE.Vector3[] = []; private st: THREE.Object3D; private rest = new THREE.Quaternion(); private paint: THREE.MeshPhysicalMaterial; private brake: THREE.MeshStandardMaterial; private q = new THREE.Quaternion(); private glass: THREE.Object3D[] = [];
   constructor() { const g = proto!.clone(true), inner = new THREE.Group(); inner.position.z = -1.486; this.root.add(inner); const get = (n: string) => g.getObjectByName(n)!; let p!: THREE.MeshPhysicalMaterial, b!: THREE.MeshStandardMaterial;
     g.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mt = m.material as THREE.MeshPhysicalMaterial; if (mt.name === 'Paint 1 Carmine') m.material = p ||= mt.clone(); if (mt.name === 'Brakelight') m.material = b ||= mt.clone(); if (mt.name === 'Glass') this.glass.push(m); }); this.paint = p; this.brake = b;
-    const body = get('Body'); body.scale.x *= NARROW; inner.add(body); for (const id of ['FL', 'FR', 'RL', 'RR']) { const w = get('Wheel_' + id), c = get('Caliper_' + id), hub = new THREE.Group(), spin = new THREE.Group(); if (id[0] === 'F') for (const o of [w, c]) { o.rotation.reorder('YXZ'); o.rotation.y = 0; } this.at.push(new THREE.Vector3(w.position.x * NARROW, 0, w.position.z)); c.position.set(0, 0, 0); w.position.set(0, 0, 0); spin.add(w); hub.add(spin, c); hub.position.copy(this.at[this.at.length - 1]).setY(0.384); inner.add(hub); this.hubs.push(hub); this.spins.push(spin); }
+    const body = get('Body'); body.scale.x *= NARROW; inner.add(body); this.shellOf = body; for (const id of ['FL', 'FR', 'RL', 'RR']) { const w = get('Wheel_' + id), c = get('Caliper_' + id), hub = new THREE.Group(), spin = new THREE.Group(); if (id[0] === 'F') for (const o of [w, c]) { o.rotation.reorder('YXZ'); o.rotation.y = 0; } this.at.push(new THREE.Vector3(w.position.x * NARROW, 0, w.position.z)); c.position.set(0, 0, 0); w.position.set(0, 0, 0); spin.add(w); hub.add(spin, c); hub.position.copy(this.at[this.at.length - 1]).setY(0.384); inner.add(hub); this.hubs.push(hub); this.spins.push(spin); }
     this.st = get('SteeringWheel'); this.st.rotation.y = 0; inner.add(this.st); this.rest.copy(this.st.quaternion); }
   setPaint(hex: string) { this.paint.color.set(hex); } lamps(b: number) { this.brake.emissiveIntensity = 0.9 + b * 8; } setDriver() { /* single central seat behind dark glass */ } look() { /* none */ } near() { /* always detailed */ }
+  bend(car: Vehicle | null) {
+    if (!car?.shell) { if (!this.dents) return; this.dents.dispose(); this.dents = null; for (const [m, g] of this.flatG) m.geometry = g; this.hubs.forEach((h, i) => h.position.set(this.at[i].x, 0.384, this.at[i].z)); return; }
+    if (this.dents?.shell !== car.shell) { if (!car.shell.absorbed) return; this.dents?.dispose(); if (!this.flatG.length) this.shellOf.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) this.flatG.push([m, m.geometry]); }); for (const [m, g] of this.flatG) m.geometry = g; this.dents = new Dents(this.root, this.flatG.map((q) => q[0]), car.shell, car.spec.cgHeight, car.spec.cgToFront); }
+    if (this.dents.update()) this.hubs.forEach((h, i) => { h.position.x = this.at[i].x + car.wheels[i].ox; h.position.z = this.at[i].z + car.wheels[i].oz; }); }
   cockpit(on: boolean) { for (const g of this.glass) g.visible = !on; }
   wheel(i: number, y: number, st: number, spin: number) { this.hubs[i].position.y = y; this.hubs[i].rotation.y = st; this.spins[i].rotation.x = spin; }
   steering(a: number) { this.st.quaternion.copy(this.rest).multiply(this.q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a)); } dispose() { this.paint.dispose(); this.brake.dispose(); }

@@ -56,7 +56,8 @@ export function height(x: number, z: number) {
   if (ad < INNER) { const t = 1 - ad / INNER; h -= 0.75 * t * t * (3 - 2 * t); }         // median ditch
   else if (ad < OUTER) h -= (ad - INNER) * 0.015;                                       // drainage crossfall
   else h -= (OUTER - INNER) * 0.015 + 0.65 * smooth(OUTER + 0.6, OUTER + 7, ad) * (1 - 0.6 * smooth(20, 60, ad - OUTER)); // embankment
-  const lot = lotBlend(d, ad, z); if (lot > 0) { const f = centerY(z) - bank * Math.sign(d) * 34 - (OUTER - INNER) * 0.015 - (ad - OUTER) * 0.006 + (bank * Math.sign(d)) * (34 - flat); return (h + relief(x, z, ad) * (lot < 1 ? 1 : 0)) * (1 - lot) + f * lot; }
+  const lot = lotBlend(d, ad, z); if (lot > 0) { const s = nearestStop(z), e = ad - OUTER, dz = Math.abs(z - s.z - (s.gas ? 28.8 : 0)), lvl = smooth(16, 38.5, e) * (1 - smooth(17, 40, dz)), bz = bank * (1 - lvl) + Math.max(-0.045, Math.min(0.045, curvature(s.z + (s.gas ? 28.8 : 0)) * 60)) * lvl; // the building stands on level ground
+    const f = centerY(z) * (1 - lvl) + centerY(s.z + (s.gas ? 28.8 : 0)) * lvl - bz * Math.sign(d) * 34 - (OUTER - INNER) * 0.015 - Math.min(e, 38.5) * 0.006 + (bank * Math.sign(d)) * (34 - flat); return (h + relief(x, z, ad) * (lot < 1 ? 1 : 0)) * (1 - lot) + f * lot; }
   return h + relief(x, z, ad);
 }
 

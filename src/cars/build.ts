@@ -1,18 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Design, Pt, Face } from './designs.ts';
+import { curve } from '../physics/shapes.ts';
+export { curve };
 
 // Turns a Design into meshes. The body and the cabin are rounded boxes bent along the design's curves; doors, lamps,
 // grilles and window openings are drawn into side/top/front/rear projections that share one texture atlas.
 
-export const curve = (p: Pt[], x: number) => { // monotone cubic through control points
-  const n = p.length; if (x <= p[0][0]) return p[0][1]; if (x >= p[n - 1][0]) return p[n - 1][1];
-  let i = 0; while (x > p[i + 1][0]) i++;
-  const d = (k: number) => (p[k + 1][1] - p[k][1]) / (p[k + 1][0] - p[k][0]);
-  const m = (k: number) => { if (k === 0) return d(0); if (k === n - 1) return d(n - 2); const a = d(k - 1), b = d(k); return a * b <= 0 ? 0 : 2 * a * b / (a + b); };
-  const h = p[i + 1][0] - p[i][0], t = (x - p[i][0]) / h, t2 = t * t, t3 = t2 * t;
-  return (2 * t3 - 3 * t2 + 1) * p[i][1] + (t3 - 2 * t2 + t) * h * m(i) + (3 * t2 - 2 * t3) * p[i + 1][1] + (t3 - t2) * h * m(i + 1);
-};
 const sat = (v: number) => Math.min(1, Math.max(0, v));
 
 // ---- atlas layout, metres → uv
@@ -185,15 +179,20 @@ export function carMaterials(a: Atlas, env: THREE.Texture | null, fancy: boolean
   const paint = new THREE.Color('#999'), lamps = new THREE.Vector3(0.25, 0, 0);
   const o = { map: a.map, envMap: env, envMapIntensity: 0.5, side: THREE.DoubleSide }; const body = fancy ? new THREE.MeshPhysicalMaterial({ ...o, clearcoat: 1, clearcoatRoughness: 0.04 }) : new THREE.MeshStandardMaterial(o);
   body.onBeforeCompile = (s) => { Object.assign(s.uniforms, { uMask: { value: a.mask }, uLamp: { value: a.lamp }, uPaint: { value: paint }, uL: { value: lamps } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vSx;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSx = position.x;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSx; uniform sampler2D uMask, uLamp; uniform vec3 uPaint, uL; vec3 mk;')
-      .replace('#include <map_fragment>', 'vec4 tx = texture2D(map, vMapUv); if (tx.a < 0.5) discard; mk = texture2D(uMask, vMapUv).rgb; diffuseColor.rgb = tx.rgb * mix(vec3(1.), uPaint, min(1., mk.r * 3.)); if (!gl_FrontFacing) { diffuseColor.rgb = vec3(.09,.085,.08); mk = vec3(0., .95, 0.); }')
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDmg; varying float vSx, vD; varying vec3 vPo;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSx = position.x; vD = aDmg; vPo = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSx, vD; varying vec3 vPo; float hN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); float r = 0.; for (int k = 0; k < 8; k++) { vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1)), w = mix(1. - f, f, o); r += w.x * w.y * w.z * fract(sin(dot(i + o, vec3(12.99, 78.23, 37.72))) * 43758.5); } return r; } uniform sampler2D uMask, uLamp; uniform vec3 uPaint, uL; vec3 mk;')
+      .replace('#include <map_fragment>', 'vec4 tx = texture2D(map, vMapUv); if (tx.a < 0.5) discard; mk = texture2D(uMask, vMapUv).rgb; diffuseColor.rgb = tx.rgb * mix(vec3(1.), uPaint, min(1., mk.r * 3.)); if (!gl_FrontFacing) { diffuseColor.rgb = vec3(.09,.085,.08); mk = vec3(0., .95, 0.); } else if (vD > .015) { float s = smoothstep(.02, .22, vD), n1 = hN(vPo * vec3(9., 34., 9.)), n2 = hN(vPo * 55.), sc = smoothstep(1.02 - s * .5, 1.12 - s * .36, n1 * .66 + n2 * .46); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17,.165,.16) * (.6 + .7 * n2), sc * .7) * (1. - .3 * s * hN(vPo * 7.)); mk = mix(mk, vec3(0., .62, .55), sc * .9); }')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mk.g;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mk.b;')
-      .replace('#include <emissivemap_fragment>', 'vec3 lp = texture2D(uLamp, vMapUv).rgb; totalEmissiveRadiance += vec3(1.,.05,.03)*lp.r*uL.x + vec3(1.,.95,.85)*lp.g*uL.y + vec3(1.,.4,.03)*lp.b*(uL.z > 50. ? 1.6 : max(0., uL.z*sign(vSx)));')
+      .replace('#include <emissivemap_fragment>', 'vec3 lp = texture2D(uLamp, vMapUv).rgb; lp *= 1. - smoothstep(.03, .07, vD); totalEmissiveRadiance += vec3(1.,.05,.03)*lp.r*uL.x + vec3(1.,.95,.85)*lp.g*uL.y + vec3(1.,.4,.03)*lp.b*(uL.z > 50. ? 1.6 : max(0., uL.z*sign(vSx)));')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n material.clearcoat *= mk.r;\n#endif'); };
   body.customProgramCacheKey = () => 'car' + fancy;
   const glass = new THREE.MeshStandardMaterial({ map: a.map, color: 0x0b1012, roughness: 0.04, metalness: 0, envMap: env, envMapIntensity: 1.1, transparent: true, opacity: tint, depthWrite: false });
-  glass.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'if (texture2D(map, vMapUv).a > 0.5) discard;').replace('#include <opaque_fragment>', 'float fz = pow(1. - abs(dot(normalize(vViewPosition), normal)), 4.); diffuseColor.a = clamp(diffuseColor.a + fz * .55 + dot(reflectedLight.directSpecular, vec3(.33)), 0., 1.);\n#include <opaque_fragment>'); }; glass.customProgramCacheKey = () => 'carglass';
-  const cabin = new THREE.MeshStandardMaterial({ map: a.map, roughness: 0.85, side: THREE.DoubleSide, envMap: env, envMapIntensity: 0.3 });
+  glass.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDmg; varying float vD; varying vec3 vPo;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvD = aDmg; vPo = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      varying float vD; varying vec3 vPo; float ck;
+      vec2 h2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5); }
+      float web(vec2 p) { vec2 i = floor(p), f = fract(p); float a = 9., b = 9.; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { vec2 g = vec2(float(x), float(y)), r = g + h2(i + g) - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return sqrt(b) - sqrt(a); }`).replace('#include <map_fragment>', `if (texture2D(map, vMapUv).a > 0.5) discard;
+      ck = 0.; if (vD > .012) { vec2 q = vPo.xz * 1.0 + vPo.yy * vec2(.6, .9); float hole = h2(floor(q * 16.)).x; if (vD > .075 + .06 * hole) discard; float s = smoothstep(.012, .05, vD); ck = s * max(1. - smoothstep(.0, .055, web(q * 11.)), (1. - smoothstep(.0, .09, web(q * 34.))) * s * .8); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.75, .8, .8), ck); }`).replace('#include <opaque_fragment>', 'float fz = pow(1. - abs(dot(normalize(vViewPosition), normal)), 4.); diffuseColor.a = clamp(diffuseColor.a + fz * .55 + dot(reflectedLight.directSpecular, vec3(.33)) + ck * .6, 0., 1.);\n#include <opaque_fragment>'); }; glass.customProgramCacheKey = () => 'carglass';
+  glass.name = 'glass'; const cabin = new THREE.MeshStandardMaterial({ map: a.map, roughness: 0.85, side: THREE.DoubleSide, envMap: env, envMapIntensity: 0.3 });
   return { body, glass, cabin, paint, lamps };
 }

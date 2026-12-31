@@ -1,5 +1,6 @@
 import type { CarSpec, Setup } from './spec.ts';
 import { tireForce, type TireOut } from './tire.ts';
+import type { Shell } from './shell.ts';
 
 // Full rigid-body car: 6-DOF chassis, 4 sprung wheel masses on vertical tyre springs, spinning
 // wheels, engine crank and a clutch/differential solver. Axes: +x left, +y up, +z forward.
@@ -20,6 +21,7 @@ export interface Wheel {
   temp: number; brakeMod: number; escBrake: number; susp: number; accF: number;
   g: GroundSample; gx: number; gz: number; contact: boolean; px: number; py: number; pz: number;
   drive: number; inertia: number; unsprung: number; staticLoad: number;
+  /** Crash damage: hub pushed out of place (m), wheel knocked out of line (rad), tyre gone. */ ox: number; oy: number; oz: number; toe: number; flat: boolean;
 }
 
 export class Vehicle {
@@ -32,14 +34,14 @@ export class Vehicle {
   ax = 0; ay = 0; az = 0; time = 0; beta = 0; scrape = 0; impact = 0;
   private tick = 0; private out: TireOut = { fx: 0, fy: 0, mz: 0, rho: 0 };
   private corners: number[][] = []; private cg: GroundSample = newSample(); private overRev = 0;
-  ground: Ground;
+  ground: Ground; /** Crumpling bodywork, once something has hit it. */ shell: Shell | null = null; /** 1 = engine fine, 0 = dead. */ power = 1; coolant = 1; leak = 0;
 
   constructor(ground: Ground, spec: CarSpec, setup: Setup) {
     this.ground = ground;
     for (let i = 0; i < 4; i++) this.wheels.push({
       left: i % 2 === 0, front: i < 2, hx: 0, hz: 0, q: 0, qd: 0, qs: 0, omega: 0, spin: 0, steer: 0, sx: 0, sy: 0, load: 0, rho: 0,
       slideSpeed: 0, fx: 0, fy: 0, vx: 0, kappa: 0, temp: 62, brakeMod: 1, escBrake: 0, susp: 0, accF: 0, g: newSample(), gx: 0, gz: 0,
-      contact: false, px: 0, py: 0, pz: 0, drive: 0, inertia: 1, unsprung: 40, staticLoad: 0,
+      contact: false, px: 0, py: 0, pz: 0, drive: 0, inertia: 1, unsprung: 40, staticLoad: 0, ox: 0, oy: 0, oz: 0, toe: 0, flat: false,
     });
     this.configure(spec, setup);
   }
@@ -50,8 +52,8 @@ export class Vehicle {
     const L = spec.cgToFront + spec.cgToRear;
     for (const w of this.wheels) {
       const f = w.front;
-      w.hx = (w.left ? 1 : -1) * (f ? spec.halfTrackF : spec.halfTrackR);
-      w.hz = f ? spec.cgToFront : -spec.cgToRear;
+      w.hx = (w.left ? 1 : -1) * (f ? spec.halfTrackF : spec.halfTrackR) + w.ox;
+      w.hz = (f ? spec.cgToFront : -spec.cgToRear) + w.oz;
       w.unsprung = f ? spec.unsprungF : spec.unsprungR;
       w.inertia = f ? spec.wheelInertiaF : spec.wheelInertiaR;
       const total = spec.mass * G * (f ? spec.cgToRear : spec.cgToFront) / L / 2;
@@ -113,6 +115,14 @@ export class Vehicle {
     return c[c.length - 1][1];
   }
 
+  /** Impulse and angular impulse in the car's own axes. */
+  kick(jx: number, jy: number, jz: number, tx: number, ty: number, tz: number) {
+    const R = this.R, m = this.spec.mass, I = this.spec.inertia, v = this.vel, w = this.w;
+    v[0] += (R[0] * jx + R[3] * jy + R[6] * jz) / m; v[1] += (R[1] * jx + R[4] * jy + R[7] * jz) / m; v[2] += (R[2] * jx + R[5] * jy + R[8] * jz) / m; w[0] += tx / I[0]; w[1] += ty / I[1]; w[2] += tz / I[2];
+  }
+  /** Straighten everything out again. */
+  repair() { this.shell?.repair(); this.power = this.coolant = 1; this.leak = 0; for (const w of this.wheels) { w.ox = w.oy = w.oz = w.toe = 0; w.flat = false; } this.configure(this.spec, this.setup); }
+
   /** Apply an impulse (N s, world axes) at a world point, e.g. from a collision. */
   impulse(px: number, py: number, pz: number, jx: number, jy: number, jz: number) {
     const R = this.R, m = this.spec.mass, I = this.spec.inertia, rx = px - this.pos[0], ry = py - this.pos[1], rz = pz - this.pos[2];
@@ -147,14 +157,14 @@ export class Vehicle {
     let steerTq = 0;
     for (let i = 0; i < 4; i++) {
       const wl = this.wheels[i], f = wl.front, o = this.wheels[i ^ 1];
-      const st = f ? (wl.left ? stL : stR) : 0; wl.steer = st;
+      const st = (f ? (wl.left ? stL : stR) : 0) + wl.toe; wl.steer = st; const lie = Math.abs(R[1]), rad = (lie < 0.6 ? s.wheelRadius : s.wheelRadius * Math.sqrt(1 - lie * lie) + 0.1 * lie) - (wl.flat ? 0.055 : 0); // a car on its side stands on the tyre's flank
       const ry = wl.q;
       // wheel centre in world
       const cx = p[0] + R[0] * wl.hx + R[3] * ry + R[6] * wl.hz, cy = p[1] + R[1] * wl.hx + R[4] * ry + R[7] * wl.hz, cz = p[2] + R[2] * wl.hx + R[5] * ry + R[8] * wl.hz;
       const g = wl.g;
       if ((this.tick + i) % 4 === 0 || this.tick < 5) { this.ground.sample(cx, cz, g); wl.gx = cx; wl.gz = cz; }
       const h = g.h - (g.nx * (cx - wl.gx) + g.nz * (cz - wl.gz)) / g.ny + this.ground.micro(cx, cz, g.rough);
-      const dist = (cy - h) * g.ny, defl = s.wheelRadius - dist;
+      const dist = (cy - h) * g.ny, defl = rad - dist;
       const nbx = g.nx * R[0] + g.ny * R[1] + g.nz * R[2], nby = g.nx * R[3] + g.ny * R[4] + g.nz * R[5], nbz = g.nx * R[6] + g.ny * R[7] + g.nz * R[8];
       const rcy = ry - dist; // contact height in body frame
       // velocity of the contact patch carrier, body frame (v + w x r)
@@ -171,7 +181,7 @@ export class Vehicle {
       const d = tx * nbx + tz * nbz; tx -= d * nbx; ty -= d * nby; tz -= d * nbz;
       const il = 1 / Math.hypot(tx, ty, tz); tx *= il; ty *= il; tz *= il;
       const sx = nby * tz - nbz * ty, sy = nbz * tx - nbx * tz, sz = nbx * ty - nby * tx;
-      const Re = s.wheelRadius - Math.max(0, defl) * 0.35;
+      const Re = rad - Math.max(0, defl) * 0.35;
       const vx = cvx * tx + cvy * ty + cvz * tz, vy = cvx * sx + cvy * sy + cvz * sz;
       const vsx = wl.omega * Re - vx, avx = Math.abs(vx);
       wl.vx = vx; wl.slideSpeed = Math.hypot(vsx, vy);
@@ -186,11 +196,11 @@ export class Vehicle {
         const lean = R[1] * 0.45; // body roll partly compensated by camber gain
         const cam = -lean + (f ? s.camberF : s.camberR) * (Math.PI / 180) * (wl.left ? 1 : -1);
         tireForce(T, N, f ? s.loadRefF : s.loadRefR, wl.sx + vsx * 0.05 * fade, wl.sy - vy * 0.05 * fade + cam * 0.09 * (1 - fade),
-          wl.slideSpeed, wl.temp, g.mu * (g.loose > 0.3 && set.tires === 3 ? 1.35 : 1), g.loose, this.out);
+          wl.slideSpeed, wl.temp, (wl.flat ? 0.5 : 1) * g.mu * (g.loose > 0.3 && set.tires === 3 ? 1.35 : 1), g.loose, this.out);
         wl.rho = this.out.rho; wl.fx = this.out.fx; wl.fy = this.out.fy;
         My += this.out.mz;
         if (f) steerTq += this.out.mz;
-        const plough = g.drag * N * clamp(spd * 0.5, 0, 1) / Math.max(spd, 0.5); // soft ground
+        const plough = (g.drag + (wl.flat ? 0.09 : 0)) * N * clamp(spd * 0.5, 0, 1) / Math.max(spd, 0.5); // soft ground
         const lfx = wl.fx - plough * vx, lfy = wl.fy - plough * vy;
         bx += lfx * tx + lfy * sx; by += lfx * ty + lfy * sy; bz += lfx * tz + lfy * sz;
       } else { wl.fx = wl.fy = wl.rho = 0; wl.sx *= 0.98; wl.sy *= 0.98; }
@@ -200,7 +210,7 @@ export class Vehicle {
       wl.temp += dt * (heat / 7200 - (wl.temp - 38) * (0.012 + 0.0011 * avx));
 
       // suspension strut
-      const c = ry - wl.qs, k = f ? s.springF : s.springR, cd = f ? s.damperF : s.damperR;
+      const c = ry - wl.qs - wl.oy, k = f ? s.springF : s.springR, cd = f ? s.damperF : s.damperR;
       let S = Math.max(0, wl.staticLoad + k * c);
       const vd = wl.qd, ad = Math.abs(vd), knee = 0.12, cc = cd * (vd > 0 ? 0.75 : 1.25);
       S += Math.sign(vd) * cc * (ad < knee ? ad : knee + (ad - knee) * 0.45); // digressive damper
@@ -223,8 +233,7 @@ export class Vehicle {
     for (const wl of this.wheels) wl.spin = wl.omega;
 
     // --- body panels touching the ground
-    this.scrape = 0;
-    for (let i = 0; i < this.corners.length; i++) {
+    if (!this.shell?.awake) for (let i = 0; i < this.corners.length; i++) {
       const c = this.corners[i];
       const wy = p[1] + R[1] * c[0] + R[4] * c[1] + R[7] * c[2];
       if (i % 2 === 0 || R[4] < 0.7 || i >= 8) {
@@ -294,7 +303,7 @@ export class Vehicle {
 
     // engine
     const drag = 22 + 0.0062 * rpm + 28 * Math.min(1, rpm / 2500);
-    const pull = this.torqueAt(rpm) * (1 + s.boost * this.boost) * s.efficiency;
+    const pull = this.torqueAt(rpm) * (1 + s.boost * this.boost) * s.efficiency * this.power;
     let want = inp.throttle; if (s.governor > 0) want *= clamp((s.governor - fwd) * 0.7, 0, 1); this.tcActive = false;
     const slipping = this.engineW * RPM > inRpm + 150; // clutch still slipping: let revs hold near 3500 for the launch
     const most = slipping && rpm < s.redline * 0.53 ? 1 : (tqLimit + drag) / (pull + drag);
@@ -302,7 +311,7 @@ export class Vehicle {
     if (shifting) want = 0;
     this.throttleAct += (want - this.throttleAct) * dt / (shifting ? 0.012 : 0.045);
     let th = this.throttleAct;
-    if (rpm < s.idleRpm + 60) th = Math.max(th, clamp((s.idleRpm + 60 - rpm) / 260, 0, 0.45));
+    if (rpm < s.idleRpm + 60) th = Math.max(th, clamp((s.idleRpm + 60 - rpm) / 260, 0, 0.45) / Math.max(0.3, this.power)) * (this.power > 0.02 ? 1 : 0);
     if (rpm > s.redline) this.cut = true; else if (rpm < s.redline - 90) this.cut = false;
     if (this.cut) th = 0;
     if (s.boost > 0) {
@@ -324,7 +333,8 @@ export class Vehicle {
     if (set.esc > 0 && spd > 7) {
       const wb = s.cgToFront + s.cgToRear, muG = 9.6 * (W[0].g.mu + W[3].g.mu) / 2 * s.tireF.mu / 1.18;
       const ref = clamp(fwd * this.steer / (wb + 0.0032 * fwd * fwd), -muG / V, muG / V), err = this.w[1] - ref, dead = 0.07 + 0.5 / V;
-      const over = Math.abs(err) > dead && (Math.abs(this.w[1]) > Math.abs(ref) || err * this.beta < 0) ? (Math.abs(err) - dead) : 0;
+      const spin = Math.abs(this.w[1]) > Math.abs(ref) && this.w[1] * err > 0; // rotating faster than asked. Running wide is not a spin: braking a front wheel then would only make it worse
+      const over = Math.abs(err) > dead && spin ? (Math.abs(err) - dead) : 0;
       const slide = clamp((Math.abs(this.beta) - 0.1) * 3, 0, 1) * (this.w[1] * this.beta < 0 ? 1 : 0);
       const tq = clamp(over * 9000 + slide * 1500, 0, 3500);
       W[0].escBrake = this.w[1] < 0 ? tq : 0; W[1].escBrake = this.w[1] > 0 ? tq : 0; // brake outside front
@@ -357,14 +367,14 @@ export class Vehicle {
       for (let i = 0; i < 4; i++) {
         const w = W[i];
         if (it === 0) {
-          if (set.abs > 0 && inp.brake > 0.05 && Math.abs(w.vx) > 2 && w.contact) {
+          if (set.abs > 0 && (inp.brake > 0.05 || w.escBrake > 0) && Math.abs(w.vx) > 2 && w.contact) {
             // hold combined slip just under the friction peak, using wheel deceleration slip
             const locking = -w.kappa * Math.sign(w.vx) > 0.015 ? w.rho : 0;
             w.brakeMod = clamp(w.brakeMod + (0.97 - locking) * (locking > 0.97 ? 16 : 7) * dt, 0.03, 1);
             if (w.brakeMod < 0.9) this.absActive = true;
           } else w.brakeMod = Math.min(1, w.brakeMod + 8 * dt);
         }
-        const c = (bt * inp.brake * (w.front ? s.brakeBias : 1 - s.brakeBias) * w.brakeMod + w.escBrake + (w.front ? 0 : inp.handbrake * 3200)) * dt;
+        const c = (bt * inp.brake * (w.front ? s.brakeBias : 1 - s.brakeBias) * w.brakeMod + w.escBrake * w.brakeMod + (w.front ? 0 : inp.handbrake * 3200)) * dt;
         const l = clamp(lb[i] - w.omega * w.inertia, -c, c) - lb[i]; lb[i] += l; w.omega += l / w.inertia;
       }
     }

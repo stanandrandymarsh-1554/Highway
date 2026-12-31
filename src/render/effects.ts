@@ -1,14 +1,33 @@
 import * as THREE from 'three';
 import type { Vehicle } from '../physics/vehicle.ts';
 
-const MAX = 420, SEG = 1400;
+import { height } from '../world/road.ts';
+import type { Impact } from '../physics/crash.ts';
+
+const MAX = 420, SEG = 1400, BITS = 260;
 /** Tyre smoke, sand plumes and skid marks. Everything is stored relative to the floating origin. */
 export class Effects {
   private pos = new Float32Array(MAX * 3); private dat = new Float32Array(MAX * 4); private vel = new Float32Array(MAX * 3); private life = new Float32Array(MAX); private max = new Float32Array(MAX); private kind = new Uint8Array(MAX);
   private next = 0; private geo = new THREE.BufferGeometry(); private acc = [0, 0, 0, 0]; mat: THREE.ShaderMaterial;
   private sp = new Float32Array(SEG * 4 * 3); private sa = new Float32Array(SEG * 4); private sgeo = new THREE.BufferGeometry(); private sn = 0; private last: ({ l: number[]; r: number[]; a: number } | null)[] = [null, null, null, null];
 
+  private bits!: THREE.InstancedMesh; private bp = new Float64Array(BITS * 3); private bv = new Float32Array(BITS * 3); private br = new Float32Array(BITS * 4); private bl = new Float32Array(BITS); private bs = new Float32Array(BITS * 3); private bn = 0; private steamT = 0;
+  /** Broken glass, trim and paint thrown out of a crash. World positions; `vel` is the wreck's own motion. */
+  burst(i: Impact, vel: number[], paint: string) {
+    const n = Math.min(70, Math.round((i.v - 2.5) * 3.2)); if (n <= 0) return; const c = new THREE.Color(), r = () => Math.random() - 0.5, sp = 1 + i.v * 0.16;
+    for (let k = 0; k < n; k++) { const b = this.bn = (this.bn + 1) % BITS, q = Math.random(), glass = q < 0.5; this.bp.set([i.x + r() * 0.9, i.y + r() * 0.5, i.z + r() * 0.9], b * 3); this.bv.set([vel[0] * 0.7 + r() * 2 * sp, 1 + Math.random() * 1.6 * sp, vel[2] * 0.7 + r() * 2 * sp], b * 3); this.br.set([r(), r(), r(), 4 + Math.random() * 14], b * 4); this.bl[b] = 14 + Math.random() * 10; const s = glass ? 0.012 + Math.random() * 0.018 : 0.03 + Math.random() ** 3 * 0.2; this.bs.set(glass ? [s, s * 0.6, s] : [s, 0.006 + s * 0.08, s * (0.4 + Math.random())], b * 3); this.bits.setColorAt(b, glass ? c.setRGB(0.55, 0.72, 0.7) : q < 0.8 ? c.setRGB(0.03, 0.03, 0.032) : c.set(paint)); }
+    this.bits.instanceColor!.needsUpdate = true; }
+  /** Dust knocked off the panels, at a point relative to the floating origin. */
+  puff(x: number, y: number, z: number, v: number) { for (let k = 0; k < Math.min(16, v); k++) { const r = () => Math.random() - 0.5; this.emit(x + r(), y + r() * 0.4, z + r(), r() * 3, 0.4 + Math.random(), r() * 3, 0.5, 0.2, 0.9 + Math.random(), 0.5); } }
+  /** Coolant boiling off a holed radiator. */
+  steam(x: number, y: number, z: number, k: number, dt: number) { this.steamT += dt * 26 * k; while (this.steamT > 1) { this.steamT--; const r = () => Math.random() - 0.5; this.emit(x + r() * 0.5, y, z + r() * 0.3, r() * 0.5, 1.1 + Math.random() * 0.8, r() * 0.5, 0.35, 0.34 * k, 1.8 + Math.random() * 1.2, 0); } }
+  private bitStep(dt: number, ox: number, oz: number) {
+    const m = BM, q = BQ, e = BE, p = BP, s = BS; for (let b = 0; b < BITS; b++) { if (this.bl[b] <= 0) { if (this.bl[b] > -1) { this.bl[b] = -1; m.makeScale(0, 0, 0); this.bits.setMatrixAt(b, m); } continue; } this.bl[b] -= dt; const i = b * 3, P = this.bp, V = this.bv, w = this.br[b * 4 + 3]; V[i + 1] -= 9.81 * dt; P[i] += V[i] * dt; P[i + 1] += V[i + 1] * dt; P[i + 2] += V[i + 2] * dt; const g = height(P[i], P[i + 2]) + 0.03; if (P[i + 1] < g) { P[i + 1] = g; if (V[i + 1] < -0.6) { V[i + 1] *= -0.32; V[i] *= 0.7; V[i + 2] *= 0.7; this.br[b * 4 + 3] *= 0.6; } else { V[i + 1] = 0; const f = Math.exp(-dt * 7); V[i] *= f; V[i + 2] *= f; this.br[b * 4 + 3] *= f; } }
+      const t = this.bl[b] * 1.7; e.set(this.br[b * 4] * w * t, this.br[b * 4 + 1] * 6, this.br[b * 4 + 2] * w * t); q.setFromEuler(e); const f = Math.min(1, this.bl[b]); m.compose(p.set(P[i] - ox, P[i + 1], P[i + 2] - oz), q, s.set(this.bs[i] * f, this.bs[i + 1] * f, this.bs[i + 2] * f)); this.bits.setMatrixAt(b, m); }
+    this.bits.instanceMatrix.needsUpdate = true; }
+
   constructor(scene: THREE.Scene) {
+    this.bits = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.35 }), BITS); this.bits.frustumCulled = false; this.bits.setColorAt(0, new THREE.Color(1, 1, 1)); this.bl.fill(-0.5); scene.add(this.bits);
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); this.geo.setAttribute('dat', new THREE.BufferAttribute(this.dat, 4));
     this.mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { h: { value: 800 } },
       vertexShader: 'attribute vec4 dat; uniform float h; varying vec4 v; void main(){ v = dat; vec4 p = modelViewMatrix * vec4(position,1.); gl_Position = projectionMatrix*p; gl_PointSize = min(dat.x * h * projectionMatrix[1][1] / max(-p.z,.3), 900.); }',
@@ -27,6 +46,7 @@ export class Effects {
   }
 
   update(car: Vehicle, dt: number, ox: number, oz: number) {
+    this.bitStep(dt, ox, oz);
     for (let i = 0; i < 4; i++) {
       const w = car.wheels[i], loose = w.g.loose > 0.3, v = Math.abs(w.vx), x = w.px - ox, z = w.pz - oz;
       let rate = 0, a = 0;
@@ -50,3 +70,4 @@ export class Effects {
   }
   afterRender() { for (const k of ['position', 'al']) (this.sgeo.attributes[k] as THREE.BufferAttribute).clearUpdateRanges(); }
 }
+const BM = new THREE.Matrix4(), BQ = new THREE.Quaternion(), BE = new THREE.Euler(), BP = new THREE.Vector3(), BS = new THREE.Vector3();

@@ -1,3 +1,4 @@
+import type { Solid } from '../physics/crash.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { centerX, headingAt, height, noise, nearestStop, INNER, OUTER, LOT } from './road.ts';
@@ -96,6 +97,11 @@ export class Props {
     for (const [k, z] of [['sign0', m % 3 === 2 ? 100 : -1], ['sign1', st]] as const) if (z >= 0 && z < CHUNK) { const h = headingAt(z0 + z), d = -(OUTER + (k === 'sign0' ? 2 : 4)); put(k, d, z, 1, h); for (const o of k === 'sign0' ? [0] : [-1.3, 1.3]) put('leg', d + o, z + 0.05, 1, h); }
     return out;
   }
+
+  /** What in a chunk is hard enough to matter in a crash. Thin posts and cacti give way. */
+  static solids(p: PropSet, x0: number, z0: number): Solid[] {
+    const o: Solid[] = [], K: Record<string, [number, number, number?]> = { pole: [0.16, 11, 34000], cactusA: [0.27, 4.5, 5200], cactusB: [0.27, 4.5, 5200], post: [0.05, 1.1, 160], leg: [0.05, 2.8, 420], rock: [1, 1], rockBig: [1, 1] }; for (const b of boulders) if (!b.boundingBox) b.computeBoundingBox(); const bb = boulders[0].boundingBox!, rr = (bb.max.x - bb.min.x + bb.max.z - bb.min.z) / 4 * 0.84;
+    for (const k in K) for (const m of p[k] ?? []) { const e = m.elements, S = Math.hypot(e[4], e[5], e[6]), rock = k[0] === 'r', r = rock ? rr * S : K[k][0] * S; if (rock && S * bb.max.y < 0.28) continue; o.push({ x: e[12] + x0, z: e[14] + z0, y0: e[13] - 0.1, y1: e[13] + (rock ? bb.max.y * S * 0.85 : K[k][1] * S), yaw: 0, hw: 0, hl: 0, r, holds: K[k][2], ref: { k, m } }); } return o; }
 
   /** Fill the instance buffers from the live chunks; offsets are relative to the floating origin. */
   rebuild(chunks: { ci: number; x0: number; props: PropSet }[], ox: number, oz: number) {

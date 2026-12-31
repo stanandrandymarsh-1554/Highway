@@ -1,3 +1,5 @@
+import { SUN } from './sun.ts';
+import type { Solid } from '../physics/crash.ts';
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { centerX, centerY, headingAt, height, noise, INNER, OUTER, LANE0, LANE_END, LANE_W } from './road.ts';
@@ -12,7 +14,7 @@ const NC = COLS.length;
 
 interface Chunk { ci: number; x0: number; mesh: THREE.Mesh; props: PropSet }
 
-export const SUN = new THREE.Vector3(-0.62, 0.42, 0.5).normalize();
+export { SUN };
 const HAZE = new THREE.Color(0.47, 0.53, 0.62);
 
 export class World {
@@ -91,7 +93,7 @@ export class World {
 
   /** Keep geometry loaded around the car and the render origin close to it. Returns the origin shift, if any. */
   update(px: number, pz: number, all = false): [number, number] | null {
-    let shift: [number, number] | null = null, dirty = false; const cc = Math.floor(pz / CHUNK);
+    let shift: [number, number] | null = null, dirty = this.stale; this.stale = false; const cc = Math.floor(pz / CHUNK);
     if (Math.hypot(px - this.ox, pz - this.oz) > 1200) { const nx = Math.round(px), nz = Math.round(pz); shift = [nx - this.ox, nz - this.oz]; this.ox = nx; this.oz = nz; dirty = true; }
     for (const [k, c] of this.chunks) if (k < cc - BEHIND || k > cc + AHEAD) { this.scene.remove(c.mesh); this.free.push(c.mesh.geometry); this.chunks.delete(k); dirty = true; }
     for (let o = 0; o <= AHEAD + BEHIND; o++) { const ci = cc + (o <= AHEAD ? o : AHEAD - o); if (!this.chunks.has(ci)) { this.chunks.set(ci, this.build(ci)); dirty = true; if (!all) break; } }
@@ -100,6 +102,19 @@ export class World {
     this.mountains.position.set(px - this.ox, centerY(pz), pz - this.oz);
     return shift;
   }
+
+  // ---- poles, cacti, rocks and signs that cars can hit
+  private solidOf = new WeakMap<object, Solid[]>(); private falling: { m: THREE.Mesh; x: number; z: number; ax: THREE.Vector3; q0: THREE.Quaternion; a: number; w: number }[] = [];
+  solidsNear(x: number, z: number, r: number, out: Solid[]) {
+    const cc = Math.floor(z / CHUNK); for (const ci of new Set([cc, Math.floor((z - r) / CHUNK), Math.floor((z + r) / CHUNK)])) { const c = this.chunks.get(ci); if (!c) continue; let L = this.solidOf.get(c); if (!L) { L = Props.solids(c.props, c.x0, ci * CHUNK); this.solidOf.set(c, L); } for (const s of L) if (Math.abs(s.z - z) < r + (s.r ?? 1) && Math.abs(s.x - x) < r + (s.r ?? 1)) out.push(s); }
+  }
+  /** Something gave way: take it out of the scenery and let it fall the way it was pushed. */
+  knock(s: Solid, vx: number, vz: number) {
+    const f = s.ref as { k: string; m: THREE.Matrix4 } | undefined; if (!f) return; for (const c of this.chunks.values()) { const L = c.props[f.k], i = L ? L.indexOf(f.m) : -1; if (i < 0) continue; L.splice(i, 1); const so = this.solidOf.get(c); if (so) so.splice(so.indexOf(s), 1);
+      const drop = (k: string, mat: THREE.Matrix4) => { const src = this.props.meshes[k], m = new THREE.Mesh(src.geometry, src.material); m.castShadow = true; mat.decompose(m.position, m.quaternion, m.scale); const X = m.position.x + c.x0, Z = m.position.z + c.ci * CHUNK, l = Math.hypot(vx, vz) || 1; this.scene.add(m); this.falling.push({ m, x: X, z: Z, ax: new THREE.Vector3(vz / l, 0, -vx / l), q0: m.quaternion.clone(), a: 0.05, w: 0.4 + l * (k === 'pole' ? 0.02 : 0.16) }); };
+      drop(f.k, f.m); if (f.k === 'leg') for (const k of ['sign0', 'sign1', 'leg']) for (const q of [...(c.props[k] ?? [])]) if (Math.abs(q.elements[14] - f.m.elements[14]) < 1 && Math.abs(q.elements[12] - f.m.elements[12]) < 4) { c.props[k].splice(c.props[k].indexOf(q), 1); drop(k, q); } this.stale = true; return; } }
+  private stale = false;
+  topple(dt: number) { for (const f of [...this.falling]) { if (f.a < 1.5) { f.w += Math.sin(f.a) * 4.5 * dt; f.a = Math.min(1.5, f.a + f.w * dt); if (f.a >= 1.5 && f.w > 0.9) { f.w *= -0.22; f.a = 1.49; } f.m.quaternion.setFromAxisAngle(f.ax, f.a).multiply(f.q0); } f.m.position.x = f.x - this.ox; f.m.position.z = f.z - this.oz; if (this.falling.length > 24) { this.scene.remove(f.m); this.falling.splice(this.falling.indexOf(f), 1); } } }
 
   aimSun(x: number, y: number, z: number) { // snap to texels so the shadow doesn't crawl
     const t = 28 / 2048 * 8, sx = Math.round((x - this.ox) / t) * t, sy = Math.round(y / t) * t, sz = Math.round((z - this.oz) / t) * t;
